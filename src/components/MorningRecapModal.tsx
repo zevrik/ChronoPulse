@@ -1,6 +1,7 @@
 import { Archive, CheckCircle2, Sparkles, Sun, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CATEGORY_META, type DailySummary } from '../types/chrono';
+import { AnimatedNumber } from './AnimatedNumber';
 
 interface MorningRecapModalProps {
   summary: DailySummary | null;
@@ -102,7 +103,7 @@ export function MorningRecapModal({
                     Productivity
                   </p>
                   <p className="mt-1 font-mono text-xl font-bold text-emerald-400">
-                    {summary.productivityPct}%
+                    <AnimatedNumber value={summary.productivityPct} suffix="%" />
                   </p>
                   <p className="font-mono text-xs text-[var(--cp-text-subtle)]">
                     {formatDuration(summary.productivityMinutes)}
@@ -112,7 +113,7 @@ export function MorningRecapModal({
                 <div className="rounded-2xl border border-violet-500/25 bg-violet-500/5 p-3.5">
                   <p className="text-[11px] font-medium text-[var(--cp-text-muted)]">Fun</p>
                   <p className="mt-1 font-mono text-xl font-bold text-violet-400">
-                    {summary.funPct}%
+                    <AnimatedNumber value={summary.funPct} suffix="%" />
                   </p>
                   <p className="font-mono text-xs text-[var(--cp-text-subtle)]">
                     {formatDuration(summary.funMinutes)}
@@ -122,7 +123,7 @@ export function MorningRecapModal({
                 <div className="rounded-2xl border border-rose-500/25 bg-rose-500/5 p-3.5">
                   <p className="text-[11px] font-medium text-[var(--cp-text-muted)]">Waste</p>
                   <p className="mt-1 font-mono text-xl font-bold text-rose-400">
-                    {summary.wastePct}%
+                    <AnimatedNumber value={summary.wastePct} suffix="%" />
                   </p>
                   <p className="font-mono text-xs text-[var(--cp-text-subtle)]">
                     {formatDuration(summary.wasteMinutes)}

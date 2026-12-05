@@ -86,6 +86,27 @@ export function App() {
     };
   }, [settings.geminiApiKeys]);
 
+  useEffect(() => {
+    const handleShortcuts = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsDrawerOpen(false);
+        setIsOnboardingOpen(false);
+        dismissRecap();
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return;
+
+      if (event.key === '1') setActiveTab('live');
+      if (event.key === '2') setActiveTab('archive');
+    };
+
+    window.addEventListener('keydown', handleShortcuts);
+    return () => window.removeEventListener('keydown', handleShortcuts);
+  }, [dismissRecap]);
+
   const handleToggleTheme = () => {
     void setTheme(settings.theme === 'dark' ? 'light' : 'dark');
   };

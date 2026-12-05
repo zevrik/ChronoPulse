@@ -1,0 +1,17 @@
+{
+  "name": "ChronoPulse — 24h Rolling AI Time Analytics",
+  "short_name": "ChronoPulse",
+  "description": "Continuous 24-Hour Focus & Behavioral Telemetry — 100% Local on Chrome.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070a10",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

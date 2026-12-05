@@ -13,6 +13,7 @@ import {
   calculateFull24hWindowPercentages,
   computeLive24hTotals,
 } from '../utils/timeBoundary';
+import { AnimatedNumber } from './AnimatedNumber';
 
 type RingScope = 'logged' | 'full24h';
 type BucketKey = ActivityCategory | 'UNLOGGED';
@@ -293,7 +294,7 @@ export function Live24hAnalyticsPanel({ entries, nowMs }: Live24hAnalyticsPanelP
                 <span className="text-xs font-medium text-[var(--cp-text)]">{bucket.label}</span>
               </div>
               <span className="font-mono text-xs font-semibold text-[var(--cp-text-muted)]">
-                {bucket.pct}% ({formatDurationShort(bucket.minutes)})
+                <AnimatedNumber value={bucket.pct} suffix="%" /> ({formatDurationShort(bucket.minutes)})
               </span>
             </div>
           ))}

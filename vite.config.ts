@@ -4,4 +4,17 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom'],
+          'vendor-motion': ['motion'],
+          'vendor-recharts': ['recharts'],
+          'vendor-dexie': ['dexie', 'dexie-react-hooks'],
+          'vendor-genai': ['@google/genai'],
+        },
+      },
+    },
+  },
 });

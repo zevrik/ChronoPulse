@@ -66,6 +66,20 @@ export function ActivityComposer({
 
   const titleInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Global `/` shortcut to jump directly into the activity composer input
+  useEffect(() => {
+    const handleGlobalKey = (event: KeyboardEvent) => {
+      if (event.key !== '/') return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return;
+      event.preventDefault();
+      titleInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', handleGlobalKey);
+    return () => window.removeEventListener('keydown', handleGlobalKey);
+  }, []);
+
   // Sync prefill from "Log gap" quick-add trigger
   useEffect(() => {
     if (!prefillRange) return;
@@ -190,6 +204,12 @@ export function ActivityComposer({
                 {durationLabel}
               </span>
             )}
+            {isSubmitting && (
+              <span className="cp-ai-shimmer inline-flex items-center gap-1 rounded-full border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                <Sparkles className="h-3 w-3" />
+                <span>AI Classifying...</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -273,7 +293,7 @@ export function ActivityComposer({
                 setTitle(e.target.value);
                 if (errorText) setErrorText(null);
               }}
-              placeholder='What did you do? (e.g. "build API endpoints", "watch movie")'
+              placeholder='What did you do? Press "/" to focus, Enter to log'
               className="flex-1 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/80 px-3 py-2 text-xs text-[var(--cp-text)] placeholder:text-[var(--cp-text-subtle)] focus:border-emerald-500/60 focus:outline-none sm:text-sm"
             />
             <button

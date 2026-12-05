@@ -75,6 +75,26 @@ body {
   background: rgba(100, 116, 139, 0.5);
 }
 
+@keyframes cp-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.cp-ai-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(16, 185, 129, 0.12) 0%,
+    rgba(139, 92, 246, 0.28) 50%,
+    rgba(16, 185, 129, 0.12) 100%
+  );
+  background-size: 200% 100%;
+  animation: cp-shimmer 1.6s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
