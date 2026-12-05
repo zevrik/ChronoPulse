@@ -121,20 +121,30 @@ export function PastDaysArchiveView({
               { id: '30d', label: 'Last 30 Days' },
               { id: 'all', label: 'All Time' },
             ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setRange(item.id)}
-              className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
-                range === item.id
-                  ? 'bg-[var(--cp-surface-elevated)] text-[var(--cp-text)]'
-                  : 'text-[var(--cp-text-muted)] hover:text-[var(--cp-text)]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          ).map((item) => {
+            const active = range === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setRange(item.id)}
+                className={`relative rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                  active
+                    ? 'text-[var(--cp-text)]'
+                    : 'text-[var(--cp-text-muted)] hover:text-[var(--cp-text)]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="chronopulse-archive-range"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className="absolute inset-0 rounded-lg bg-[var(--cp-surface-elevated)]"
+                  />
+                )}
+                <span className="relative z-10">{item.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 

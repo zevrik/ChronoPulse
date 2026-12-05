@@ -148,28 +148,35 @@ export function Live24hAnalyticsPanel({
           </div>
 
           <div className="grid grid-cols-2 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/60 p-1">
-            <button
-              type="button"
-              onClick={() => setScope('logged')}
-              className={`rounded-lg py-1 text-xs font-medium transition ${
-                scope === 'logged'
-                  ? 'bg-[var(--cp-surface)] text-[var(--cp-text)] shadow-xs'
-                  : 'text-[var(--cp-text-muted)] hover:text-[var(--cp-text)]'
-              }`}
-            >
-              Logged Time
-            </button>
-            <button
-              type="button"
-              onClick={() => setScope('full24h')}
-              className={`rounded-lg py-1 text-xs font-medium transition ${
-                scope === 'full24h'
-                  ? 'bg-[var(--cp-surface)] text-[var(--cp-text)] shadow-xs'
-                  : 'text-[var(--cp-text-muted)] hover:text-[var(--cp-text)]'
-              }`}
-            >
-              Full 24h Window
-            </button>
+            {(
+              [
+                { id: 'logged', label: 'Logged Time' },
+                { id: 'full24h', label: 'Full 24h Window' },
+              ] as const
+            ).map((option) => {
+              const isActive = scope === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setScope(option.id)}
+                  className={`relative rounded-lg py-1.5 text-xs font-medium transition-colors ${
+                    isActive
+                      ? 'text-[var(--cp-text)]'
+                      : 'text-[var(--cp-text-muted)] hover:text-[var(--cp-text)]'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="chronopulse-ring-scope"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      className="absolute inset-0 rounded-lg border border-[var(--cp-border)] bg-[var(--cp-surface)] shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">{option.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 

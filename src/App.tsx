@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig } from 'motion/react';
+import { AmbientPulseBackground } from './components/AmbientPulseBackground';
 import { Header } from './components/Header';
 import { LivePulseView } from './components/LivePulseView';
 import { MorningRecapModal } from './components/MorningRecapModal';
@@ -123,8 +124,11 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen bg-[var(--cp-bg)] text-[var(--cp-text)]">
-        <Header
+      <div className="relative min-h-screen bg-[var(--cp-bg)] text-[var(--cp-text)]">
+        <AmbientPulseBackground />
+
+        <div className="relative z-10">
+          <Header
           activeTab={activeTab}
           onTabChange={setActiveTab}
           theme={settings.theme}
@@ -190,6 +194,7 @@ export function App() {
           onSaveApiKeys={setApiKeys}
           onLoadDemoData={handleLoadDemoData}
         />
+        </div>
       </div>
     </MotionConfig>
   );

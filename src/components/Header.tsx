@@ -1,13 +1,4 @@
-import {
-  Activity,
-  Archive,
-  Cpu,
-  Database,
-  Moon,
-  Settings2,
-  Sparkles,
-  Sun,
-} from 'lucide-react';
+import { Activity, Archive, Cpu, Database, Moon, Sparkles, Sun } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ActiveTab, ThemeMode } from '../types/chrono';
 import type { AiEngineStatus } from '../utils/aiStatus';
@@ -84,23 +75,8 @@ export function Header({
           />
         </nav>
 
-        {/* Status & Controls */}
+        {/* Theme Toggle + Unified AI & Backup Control */}
         <div className="order-2 flex items-center gap-2 sm:order-3">
-          <button
-            type="button"
-            onClick={onOpenDrawer}
-            title={aiStatus.detailText}
-            className="hidden items-center gap-2 rounded-full border border-[var(--cp-border)] bg-[var(--cp-surface)] px-3 py-1.5 text-xs font-medium text-[var(--cp-text-muted)] transition hover:border-emerald-500/40 hover:text-[var(--cp-text)] lg:inline-flex"
-          >
-            <span className={`h-2 w-2 rounded-full ${aiDotColor}`} />
-            {aiStatus.tier === 'nano-local' ? (
-              <Cpu className="h-3.5 w-3.5 text-emerald-400" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-            )}
-            <span>{aiStatus.badgeLabel}</span>
-          </button>
-
           <button
             type="button"
             onClick={onToggleTheme}
@@ -117,11 +93,19 @@ export function Header({
           <button
             type="button"
             onClick={onOpenDrawer}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface)] px-3 py-2 text-xs font-medium text-[var(--cp-text)] transition hover:border-emerald-500/40 hover:bg-[var(--cp-surface-elevated)]"
+            title={`${aiStatus.detailText} — Open Backup & AI Settings`}
+            className="inline-flex items-center gap-2 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface)] px-3 py-2 text-xs font-medium text-[var(--cp-text)] transition hover:border-emerald-500/40 hover:bg-[var(--cp-surface-elevated)]"
           >
+            <span className={`h-2 w-2 rounded-full ${aiDotColor}`} />
+            {aiStatus.tier === 'nano-local' ? (
+              <Cpu className="h-3.5 w-3.5 text-emerald-400" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+            )}
+            <span className="hidden lg:inline">{aiStatus.badgeLabel}</span>
+            <span className="hidden h-3.5 w-px bg-[var(--cp-border)] lg:inline-block" />
             <Database className="h-3.5 w-3.5 text-emerald-400" />
             <span className="hidden sm:inline">Backup &amp; AI</span>
-            <Settings2 className="h-3.5 w-3.5 text-[var(--cp-text-muted)] sm:hidden" />
           </button>
         </div>
       </div>

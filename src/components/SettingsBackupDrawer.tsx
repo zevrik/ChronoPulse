@@ -37,7 +37,7 @@ interface SettingsBackupDrawerProps {
   onSaveApiKeys: (keys: string[]) => Promise<void>;
   onSaveCloudModel: (model: string) => Promise<void>;
   onOpenOnboarding: () => void;
-  onRunRollupNow: () => Promise<void>;
+  onRunRollupNow: () => Promise<{ rolledUpCount: number }>;
   onLoadDemoData: () => Promise<void>;
   rollingCount: number;
   totalEntriesCount: number;
@@ -290,10 +290,15 @@ export function SettingsBackupDrawer({
                     onClick={async () => {
                       setIsBusy(true);
                       try {
-                        await onRunRollupNow();
+                        const result = await onRunRollupNow();
                         setStatusNotice({
                           type: 'success',
-                          text: 'Midnight rollup check completed.',
+                          text:
+                            result.rolledUpCount > 0
+                              ? `Rolled up ${result.rolledUpCount} completed past ${
+                                  result.rolledUpCount === 1 ? 'day' : 'days'
+                                } into Past Days Archive.`
+                              : "No completed past days needed rollup — today's activities stay on Live 24h Pulse until after 12:00 AM.",
                         });
                       } finally {
                         setIsBusy(false);

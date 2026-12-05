@@ -25,14 +25,14 @@ export function useMidnightRollup({
   const isRunningRef = useRef(false);
 
   const runRollupCheck = useCallback(
-    async (forceRecap = false) => {
-      if (!isReady || isRunningRef.current) return;
+    async (forceRecap = false): Promise<{ rolledUpCount: number }> => {
+      if (!isReady || isRunningRef.current) return { rolledUpCount: 0 };
 
       const currentNowMs = Date.now();
       const todayDateKey = toDateKey(currentNowMs);
 
       if (!forceRecap && lastRollupDateKey === todayDateKey) {
-        return;
+        return { rolledUpCount: 0 };
       }
 
       isRunningRef.current = true;
@@ -71,10 +71,14 @@ export function useMidnightRollup({
           }
         }
 
-        const { yesterdaySummary } = await rollupCompletedDays(currentNowMs, chronoDb);
+        const { rolledUpSummaries, yesterdaySummary } = await rollupCompletedDays(
+          currentNowMs,
+          chronoDb
+        );
         if (yesterdaySummary && yesterdaySummary.totalLoggedMinutes > 0) {
           setRecapSummary(yesterdaySummary);
         }
+        return { rolledUpCount: rolledUpSummaries.length };
       } finally {
         isRunningRef.current = false;
         setIsRollingUp(false);

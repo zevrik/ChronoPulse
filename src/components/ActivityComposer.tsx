@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { format, subDays } from 'date-fns';
 import {
   AlertTriangle,
-  Calendar,
-  Clock,
   MoonStar,
   Plus,
   Sparkles,
   Wand2,
 } from 'lucide-react';
+import { ThemeDatePicker } from './ThemeDatePicker';
+import { ThemeTimePicker } from './ThemeTimePicker';
 import {
   CATEGORY_META,
   CATEGORY_ORDER,
@@ -234,19 +234,14 @@ export function ActivityComposer({
             >
               Yesterday
             </button>
-            <label className="relative flex items-center">
-              <Calendar className="pointer-events-none absolute left-2 h-3 w-3 text-[var(--cp-text-muted)]" />
-              <input
-                type="date"
-                aria-label="Activity date"
-                value={dateKey}
-                max={todayKey}
-                onChange={(e) => {
-                  if (e.target.value) setDateKey(e.target.value);
-                }}
-                className="rounded-lg border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)] py-1 pr-2 pl-6 font-mono text-xs text-[var(--cp-text)] focus:border-emerald-500/60 focus:outline-none"
-              />
-            </label>
+            <ThemeDatePicker
+              value={dateKey}
+              maxDateKey={todayKey}
+              onChange={(nextDateKey) => {
+                setDateKey(nextDateKey);
+                setErrorText(null);
+              }}
+            />
           </div>
         </div>
 
@@ -254,32 +249,25 @@ export function ActivityComposer({
         <div className="grid gap-2.5 sm:grid-cols-12">
           {/* Start & End Time */}
           <div className="flex items-center gap-1.5 sm:col-span-5">
-            <div className="relative flex-1">
-              <Clock className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--cp-text-subtle)]" />
-              <input
-                type="time"
-                aria-label="Start time"
-                value={startHHmm}
-                onChange={(e) => {
-                  setStartHHmm(e.target.value);
-                  setErrorText(null);
-                }}
-                className="w-full rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/80 py-2 pr-2 pl-8 font-mono text-xs text-[var(--cp-text)] focus:border-emerald-500/60 focus:outline-none"
-              />
-            </div>
+            <ThemeTimePicker
+              ariaLabel="Start time"
+              value={startHHmm}
+              onChange={(nextHHmm) => {
+                setStartHHmm(nextHHmm);
+                setErrorText(null);
+              }}
+            />
             <span className="text-xs text-[var(--cp-text-subtle)]">→</span>
-            <div className="relative flex-1">
-              <input
-                type="time"
-                aria-label="End time"
-                value={endHHmm}
-                onChange={(e) => {
-                  setEndHHmm(e.target.value);
-                  setErrorText(null);
-                }}
-                className="w-full rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/80 px-2.5 py-2 font-mono text-xs text-[var(--cp-text)] focus:border-emerald-500/60 focus:outline-none"
-              />
-            </div>
+            <ThemeTimePicker
+              ariaLabel="End time"
+              showIcon={false}
+              value={endHHmm}
+              onChange={(nextHHmm) => {
+                setEndHHmm(nextHHmm);
+                setErrorText(null);
+              }}
+              onQuickNow={applyEndNow}
+            />
           </div>
 
           {/* Activity Description + Submit */}
