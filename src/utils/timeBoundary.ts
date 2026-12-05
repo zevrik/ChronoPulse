@@ -119,6 +119,136 @@ export function calculateExactPercentages(
   return result;
 }
 
+/**
+ * Computes exact integer percentages summing strictly to 100% across
+ * all 4 buckets (Productivity, Fun, Waste, Unlogged) for the Full 24h Window toggle.
+ */
+export function calculateFull24hWindowPercentages(
+  productivityMinutes: number,
+  funMinutes: number,
+  wasteMinutes: number,
+  unloggedMinutes: number
+): {
+  productivityPct: number;
+  funPct: number;
+  wastePct: number;
+  unloggedPct: number;
+} {
+  const safe = [
+    { key: 'productivityPct' as const, val: Math.max(0, productivityMinutes) },
+    { key: 'funPct' as const, val: Math.max(0, funMinutes) },
+    { key: 'wastePct' as const, val: Math.max(0, wasteMinutes) },
+    { key: 'unloggedPct' as const, val: Math.max(0, unloggedMinutes) },
+  ];
+  const total = safe.reduce((sum, item) => sum + item.val, 0);
+  if (total === 0) {
+    return { productivityPct: 0, funPct: 0, wastePct: 0, unloggedPct: 100 };
+  }
+
+  const floors = safe.map((item) => {
+    const exact = (item.val / total) * 100;
+    return {
+      key: item.key,
+      floor: Math.floor(exact),
+      remainder: exact - Math.floor(exact),
+    };
+  });
+
+  let remaining = 100 - floors.reduce((sum, item) => sum + item.floor, 0);
+  const byRemainder = [...floors].sort((a, b) => b.remainder - a.remainder);
+  for (let i = 0; i < byRemainder.length && remaining > 0; i += 1) {
+    byRemainder[i].floor += 1;
+    remaining -= 1;
+  }
+
+  const out = {
+    productivityPct: 0,
+    funPct: 0,
+    wastePct: 0,
+    unloggedPct: 0,
+  };
+  for (const item of floors) {
+    out[item.key] = item.floor;
+  }
+  return out;
+}
+
+export interface StripSegment {
+  id: string;
+  category: ActivityCategory | 'UNLOGGED';
+  startTimestamp: number;
+  endTimestamp: number;
+  widthPct: number;
+  title?: string;
+}
+
+export function build24hProportionStrip(
+  entries: TimelineEntry[],
+  nowMs: number
+): {
+  segments: StripSegment[];
+  midnightOffsetPct: number | null;
+} {
+  const windowStart = nowMs - ROLLING_WINDOW_MS;
+  const windowEnd = nowMs;
+  const totalMs = ROLLING_WINDOW_MS;
+
+  const clipped = entries
+    .map((entry) => ({
+      entry,
+      start: Math.max(entry.startTimestamp, windowStart),
+      end: Math.min(entry.endTimestamp, windowEnd),
+    }))
+    .filter((item) => item.end > item.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const segments: StripSegment[] = [];
+  let cursor = windowStart;
+
+  for (const item of clipped) {
+    if (item.start > cursor) {
+      segments.push({
+        id: `strip-gap-${cursor}-${item.start}`,
+        category: 'UNLOGGED',
+        startTimestamp: cursor,
+        endTimestamp: item.start,
+        widthPct: ((item.start - cursor) / totalMs) * 100,
+      });
+    }
+
+    const segStart = Math.max(cursor, item.start);
+    if (item.end > segStart) {
+      segments.push({
+        id: `strip-entry-${item.entry.id}-${segStart}`,
+        category: item.entry.category,
+        startTimestamp: segStart,
+        endTimestamp: item.end,
+        widthPct: ((item.end - segStart) / totalMs) * 100,
+        title: item.entry.title,
+      });
+      cursor = item.end;
+    }
+  }
+
+  if (cursor < windowEnd) {
+    segments.push({
+      id: `strip-gap-${cursor}-${windowEnd}`,
+      category: 'UNLOGGED',
+      startTimestamp: cursor,
+      endTimestamp: windowEnd,
+      widthPct: ((windowEnd - cursor) / totalMs) * 100,
+    });
+  }
+
+  const todayMidnight = startOfDay(new Date(windowEnd)).getTime();
+  const midnightOffsetPct =
+    todayMidnight > windowStart && todayMidnight < windowEnd
+      ? ((todayMidnight - windowStart) / totalMs) * 100
+      : null;
+
+  return { segments, midnightOffsetPct };
+}
+
 export function buildDailySummaryFromCategoryMinutes(
   dateKey: string,
   totals: Record<ActivityCategory, number>,

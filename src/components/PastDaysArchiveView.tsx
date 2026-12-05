@@ -1,12 +1,25 @@
 import { useMemo, useState } from 'react';
-import { BarChart3, Lock, ShieldCheck } from 'lucide-react';
+import { BarChart3, Lock, ShieldCheck, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { generateWeeklyBalanceInsight, type WeeklyTrendInsight } from '../ai/geminiEngine';
 import { CATEGORY_META, type DailySummary } from '../types/chrono';
+import { calculateExactPercentages } from '../utils/timeBoundary';
 
 type ArchiveRange = '7d' | '30d' | 'all';
 
 interface PastDaysArchiveViewProps {
   summaries: DailySummary[];
+  apiKeys: string[];
+  trendModel: string;
 }
 
 function formatDuration(minutes: number): string {
@@ -15,14 +28,66 @@ function formatDuration(minutes: number): string {
   return `${hrs}h ${mins}m`;
 }
 
-export function PastDaysArchiveView({ summaries }: PastDaysArchiveViewProps) {
+export function PastDaysArchiveView({
+  summaries,
+  apiKeys,
+  trendModel,
+}: PastDaysArchiveViewProps) {
   const [range, setRange] = useState<ArchiveRange>('7d');
+  const [trendInsight, setTrendInsight] = useState<WeeklyTrendInsight | null>(null);
+  const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
 
   const visibleSummaries = useMemo(() => {
     if (range === '7d') return summaries.slice(0, 7);
     if (range === '30d') return summaries.slice(0, 30);
     return summaries;
   }, [range, summaries]);
+
+  const aggregateStats = useMemo(() => {
+    const prodMins = visibleSummaries.reduce((s, d) => s + d.productivityMinutes, 0);
+    const funMins = visibleSummaries.reduce((s, d) => s + d.funMinutes, 0);
+    const wasteMins = visibleSummaries.reduce((s, d) => s + d.wasteMinutes, 0);
+    const totalMins = prodMins + funMins + wasteMins;
+    const pct = calculateExactPercentages(prodMins, funMins, wasteMins);
+    return {
+      prodMins,
+      funMins,
+      wasteMins,
+      totalMins,
+      ...pct,
+    };
+  }, [visibleSummaries]);
+
+  const chartData = useMemo(
+    () =>
+      visibleSummaries
+        .slice()
+        .reverse()
+        .map((day) => ({
+          date: day.dateKey.slice(5), // MM-DD
+          fullDate: day.dateKey,
+          Productivity: day.productivityPct,
+          Fun: day.funPct,
+          Waste: day.wastePct,
+          prodTime: formatDuration(day.productivityMinutes),
+          funTime: formatDuration(day.funMinutes),
+          wasteTime: formatDuration(day.wasteMinutes),
+        })),
+    [visibleSummaries]
+  );
+
+  const handleGenerateInsight = async () => {
+    setIsGeneratingInsight(true);
+    try {
+      const insight = await generateWeeklyBalanceInsight(visibleSummaries, {
+        apiKeys,
+        trendModel,
+      });
+      setTrendInsight(insight);
+    } finally {
+      setIsGeneratingInsight(false);
+    }
+  };
 
   return (
     <motion.div
@@ -73,6 +138,139 @@ export function PastDaysArchiveView({ summaries }: PastDaysArchiveViewProps) {
         </div>
       </div>
 
+      {/* Aggregate KPI Cards */}
+      {visibleSummaries.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-4">
+            <p className="text-xs text-[var(--cp-text-muted)]">Total Tracked ({range.toUpperCase()})</p>
+            <p className="mt-1 font-mono text-xl font-bold text-[var(--cp-text)]">
+              {formatDuration(aggregateStats.totalMins)}
+            </p>
+            <p className="text-[11px] text-[var(--cp-text-subtle)]">
+              Across {visibleSummaries.length} archived {visibleSummaries.length === 1 ? 'day' : 'days'}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4">
+            <p className="text-xs text-[var(--cp-text-muted)]">Productivity &amp; Creativity</p>
+            <p className="mt-1 font-mono text-xl font-bold text-emerald-400">
+              {aggregateStats.productivityPct}%
+            </p>
+            <p className="font-mono text-[11px] text-[var(--cp-text-subtle)]">
+              {formatDuration(aggregateStats.prodMins)} invested
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-violet-500/25 bg-violet-500/5 p-4">
+            <p className="text-xs text-[var(--cp-text-muted)]">Fun &amp; Leisure</p>
+            <p className="mt-1 font-mono text-xl font-bold text-violet-400">
+              {aggregateStats.funPct}%
+            </p>
+            <p className="font-mono text-[11px] text-[var(--cp-text-subtle)]">
+              {formatDuration(aggregateStats.funMins)} invested
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-rose-500/25 bg-rose-500/5 p-4">
+            <p className="text-xs text-[var(--cp-text-muted)]">Time Waste</p>
+            <p className="mt-1 font-mono text-xl font-bold text-rose-400">
+              {aggregateStats.wastePct}%
+            </p>
+            <p className="font-mono text-[11px] text-[var(--cp-text-subtle)]">
+              {formatDuration(aggregateStats.wasteMins)} lost
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Recharts Stacked Percentage Bar Chart + Tier 3 Weekly Trend AI */}
+      {visibleSummaries.length > 0 && (
+        <section className="space-y-4 rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 text-violet-400" />
+              <h3 className="text-sm font-semibold text-[var(--cp-text)]">
+                100% Stacked Category Balance ({range.toUpperCase()})
+              </h3>
+            </div>
+            <button
+              type="button"
+              disabled={isGeneratingInsight}
+              onClick={handleGenerateInsight}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/35 bg-violet-500/10 px-3 py-1.5 text-xs font-medium text-violet-300 transition hover:bg-violet-500/20 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{isGeneratingInsight ? 'Analyzing Percentages...' : 'Analyze Balance Trends'}</span>
+            </button>
+          </div>
+
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" vertical={false} />
+                <XAxis
+                  dataKey="date"
+                  tick={{ fill: '#94a3b8', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  domain={[0, 100]}
+                  tickFormatter={(v) => `${v}%`}
+                  tick={{ fill: '#94a3b8', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }}
+                  contentStyle={{
+                    backgroundColor: 'var(--cp-surface)',
+                    borderColor: 'var(--cp-border)',
+                    borderRadius: '12px',
+                    fontSize: '12px',
+                    color: 'var(--cp-text)',
+                  }}
+                  formatter={(value, name) => [`${value ?? 0}%`, String(name)]}
+                />
+                <Bar
+                  dataKey="Productivity"
+                  stackId="day"
+                  fill={CATEGORY_META.PRODUCTIVITY.hex}
+                  radius={[0, 0, 0, 0]}
+                />
+                <Bar
+                  dataKey="Fun"
+                  stackId="day"
+                  fill={CATEGORY_META.FUN.hex}
+                  radius={[0, 0, 0, 0]}
+                />
+                <Bar
+                  dataKey="Waste"
+                  stackId="day"
+                  fill={CATEGORY_META.WASTE.hex}
+                  radius={[4, 4, 0, 0]}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          {trendInsight && (
+            <div className="rounded-2xl border border-violet-500/25 bg-violet-500/5 p-4 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--cp-text)]">
+                  {trendInsight.headline}
+                </span>
+                <span className="rounded-full border border-[var(--cp-border)] bg-[var(--cp-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--cp-text-muted)]">
+                  {trendInsight.sourceLabel}
+                </span>
+              </div>
+              <p className="mt-1.5 text-[var(--cp-text-muted)]">{trendInsight.insight}</p>
+              <p className="mt-1 font-medium text-emerald-400">{trendInsight.suggestion}</p>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Daily Summary Cards from IndexedDB */}
       <section className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -94,8 +292,9 @@ export function PastDaysArchiveView({ summaries }: PastDaysArchiveViewProps) {
               No past-day rollups archived yet
             </p>
             <p className="mt-1 text-xs text-[var(--cp-text-muted)]">
-              Once a calendar day completes past 12:00 AM (or you restore a JSON backup), its
-              category totals and percentages will appear here—never individual task titles.
+              Once a calendar day completes past 12:00 AM (or you load Demo Data / restore a JSON
+              backup), its category totals and percentages will appear here—never individual task
+              titles.
             </p>
           </div>
         ) : (

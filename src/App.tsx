@@ -124,7 +124,12 @@ export function App() {
                 onActivityMutated={refreshNow}
               />
             ) : (
-              <PastDaysArchiveView key="archive" summaries={dailySummaries} />
+              <PastDaysArchiveView
+                key="archive"
+                summaries={dailySummaries}
+                apiKeys={settings.geminiApiKeys}
+                trendModel={settings.trendModel}
+              />
             )}
           </AnimatePresence>
         </main>

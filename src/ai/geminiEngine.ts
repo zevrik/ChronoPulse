@@ -2,7 +2,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import type { ChronoPulseDatabase } from '../db/chronoDb';
 import { chronoDb } from '../db/chronoDb';
 import { lookupActivityCache, saveActivityCache } from '../db/chronoRepository';
-import type { ActivityCategory } from '../types/chrono';
+import type { ActivityCategory, DailySummary } from '../types/chrono';
 import { classifyByLocalHeuristics } from '../utils/quickClassifier';
 
 interface LanguageModelSession {
@@ -339,4 +339,114 @@ export async function classifyEntriesBatchWithHybridAi(
   }
 
   return results;
+}
+
+export interface WeeklyTrendInsight {
+  headline: string;
+  insight: string;
+  suggestion: string;
+  sourceLabel: string;
+}
+
+/**
+ * Tier 3 Weekly Trend AI (gemini-3.8-flash):
+ * Generates behavioral balance insights strictly from aggregated dailySummaries
+ * percentages & durations—never receiving raw past task titles.
+ */
+export async function generateWeeklyBalanceInsight(
+  summaries: DailySummary[],
+  options: { apiKeys?: string[]; trendModel?: string } = {}
+): Promise<WeeklyTrendInsight> {
+  if (summaries.length === 0) {
+    return {
+      headline: 'No archived days yet',
+      insight: 'Complete at least one calendar day past midnight to unlock multi-day trend insights.',
+      suggestion: 'Keep logging on the Live 24h Pulse rail.',
+      sourceLabel: 'Local Summary',
+    };
+  }
+
+  const recent = summaries.slice(0, 14);
+  const avgProd = Math.round(
+    recent.reduce((sum, d) => sum + d.productivityPct, 0) / recent.length
+  );
+  const avgFun = Math.round(recent.reduce((sum, d) => sum + d.funPct, 0) / recent.length);
+  const avgWaste = Math.max(0, 100 - avgProd - avgFun);
+
+  const numericPayload = recent.map((d) => ({
+    date: d.dateKey,
+    totalMinutes: d.totalLoggedMinutes,
+    productivityPct: d.productivityPct,
+    funPct: d.funPct,
+    wastePct: d.wastePct,
+  }));
+
+  const keys = (options.apiKeys ?? []).map((k) => k.trim()).filter(Boolean);
+  const modelCandidates = Array.from(
+    new Set([options.trendModel?.trim() || 'gemini-3.8-flash', 'gemini-2.5-flash'])
+  );
+
+  for (const apiKey of keys) {
+    const ai = new GoogleGenAI({ apiKey });
+    for (const model of modelCandidates) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Analyze these aggregated daily time percentages (no task details exist) and provide a concise behavioral balance insight:\n${JSON.stringify(
+                    numericPayload
+                  )}`,
+                },
+              ],
+            },
+          ],
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                headline: { type: Type.STRING },
+                insight: { type: Type.STRING },
+                suggestion: { type: Type.STRING },
+              },
+              required: ['headline', 'insight', 'suggestion'],
+            },
+          },
+        });
+
+        const parsed = extractJsonObject(response.text ?? '');
+        if (
+          typeof parsed?.headline === 'string' &&
+          typeof parsed?.insight === 'string' &&
+          typeof parsed?.suggestion === 'string'
+        ) {
+          return {
+            headline: parsed.headline,
+            insight: parsed.insight,
+            suggestion: parsed.suggestion,
+            sourceLabel: model,
+          };
+        }
+      } catch (error) {
+        if (isModelUnavailableError(error)) continue;
+        break;
+      }
+    }
+  }
+
+  return {
+    headline: `${avgProd}% Productivity • ${avgFun}% Fun • ${avgWaste}% Waste`,
+    insight: `Across your last ${recent.length} archived ${
+      recent.length === 1 ? 'day' : 'days'
+    }, you averaged ${avgProd}% focused productivity and ${avgWaste}% time waste.`,
+    suggestion:
+      avgWaste > 20
+        ? 'Consider replacing one recurring late-night drift block with intentional rest or leisure.'
+        : 'Strong balance—keep protecting your deep-work blocks while preserving intentional leisure.',
+    sourceLabel: 'Local Statistical Insight',
+  };
 }

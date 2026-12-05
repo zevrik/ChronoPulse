@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  build24hProportionStrip,
   buildDailySummaryFromCategoryMinutes,
   calculateExactPercentages,
+  calculateFull24hWindowPercentages,
   computeLive24hTotals,
   ROLLING_WINDOW_MS,
   splitIntervalByCalendarDay,
@@ -69,5 +71,31 @@ describe('timeBoundary utilities', () => {
     expect(summary.totalLoggedMinutes).toBe(745);
     expect(summary.productivityPct + summary.funPct + summary.wastePct).toBe(100);
     expect(summary.calculatedAt).toBe(123456);
+  });
+
+  it('computes 4-bucket full 24h percentages summing to 100% and builds proportion strip', () => {
+    const full = calculateFull24hWindowPercentages(301, 121, 59, 959);
+    expect(full.productivityPct + full.funPct + full.wastePct + full.unloggedPct).toBe(100);
+
+    const now = new Date(2026, 11, 5, 10, 0, 0, 0).getTime();
+    const strip = build24hProportionStrip(
+      [
+        {
+          id: 's1',
+          startTimestamp: now - 120 * 60_000,
+          endTimestamp: now - 60 * 60_000,
+          durationMinutes: 60,
+          title: 'Build charts',
+          category: 'PRODUCTIVITY',
+          aiReasoning: 'test',
+          rolledUpDate: null,
+        },
+      ],
+      now
+    );
+
+    const totalWidth = strip.segments.reduce((sum, seg) => sum + seg.widthPct, 0);
+    expect(totalWidth).toBeCloseTo(100, 4);
+    expect(strip.midnightOffsetPct).not.toBeNull();
   });
 });
