@@ -1,34 +1,60 @@
-import { useEffect, useState } from 'react';
 import { format, subHours } from 'date-fns';
-import {
-  Clock,
-  Layers,
-  MoonStar,
-  Plus,
-  Sparkles,
-} from 'lucide-react';
+import { Clock, Layers, MoonStar, Plus, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
-import { CATEGORY_META, UNLOGGED_HEX, type ActivityCategory } from '../types/chrono';
+import {
+  CATEGORY_META,
+  UNLOGGED_HEX,
+  type ActivityCategory,
+  type TimelineEntry,
+} from '../types/chrono';
+import { computeLive24hTotals } from '../utils/timeBoundary';
 
 const CATEGORY_ORDER: ActivityCategory[] = ['PRODUCTIVITY', 'FUN', 'WASTE'];
+const RING_CIRCUMFERENCE = 2 * Math.PI * 46; // 289.0265
 
-const PREVIEW_PERCENTAGES: Record<ActivityCategory, number> = {
-  PRODUCTIVITY: 62,
-  FUN: 24,
-  WASTE: 14,
-};
+interface LivePulseViewProps {
+  entries: TimelineEntry[];
+  nowMs: number;
+}
 
-export function LivePulseView() {
-  const [now, setNow] = useState(() => new Date());
+function formatDurationShort(minutes: number): string {
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (hrs === 0) return `${mins}m`;
+  if (mins === 0) return `${hrs}h`;
+  return `${hrs}h ${mins}m`;
+}
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNow(new Date());
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
+export function LivePulseView({ entries, nowMs }: LivePulseViewProps) {
+  const now = new Date(nowMs);
   const windowStart = subHours(now, 24);
+  const breakdown = computeLive24hTotals(entries, nowMs);
+
+  const minutesByCat: Record<ActivityCategory, number> = {
+    PRODUCTIVITY: breakdown.productivityMinutes,
+    FUN: breakdown.funMinutes,
+    WASTE: breakdown.wasteMinutes,
+  };
+
+  const pctByCat: Record<ActivityCategory, number> = {
+    PRODUCTIVITY: breakdown.productivityPct,
+    FUN: breakdown.funPct,
+    WASTE: breakdown.wastePct,
+  };
+
+  let runningOffset = 0;
+  const ringSegments = CATEGORY_ORDER.map((cat) => {
+    const pct = pctByCat[cat];
+    const length = (pct / 100) * RING_CIRCUMFERENCE;
+    const segment = {
+      cat,
+      hex: CATEGORY_META[cat].hex,
+      length,
+      offset: -runningOffset,
+    };
+    runningOffset += length;
+    return segment;
+  });
 
   return (
     <motion.div
@@ -47,7 +73,7 @@ export function LivePulseView() {
           </div>
           <div>
             <p className="text-xs font-medium text-[var(--cp-text-muted)]">
-              Active Rolling 24-Hour Window
+              Active Rolling 24-Hour Window ({entries.length} entries)
             </p>
             <p className="font-mono text-xs font-semibold text-[var(--cp-text)] sm:text-sm">
               {format(windowStart, 'MMM d, HH:mm')} → {format(now, 'MMM d, HH:mm')} (Now)
@@ -66,10 +92,7 @@ export function LivePulseView() {
             </span>
           ))}
           <span className="inline-flex items-center gap-1.5 text-[var(--cp-text-muted)]">
-            <span
-              className="h-2.5 w-2.5 rounded-full"
-              style={{ backgroundColor: UNLOGGED_HEX }}
-            />
+            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: UNLOGGED_HEX }} />
             <span>Unlogged</span>
           </span>
         </div>
@@ -79,14 +102,13 @@ export function LivePulseView() {
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Composer Shell + Continuous Rolling Timeline Rail */}
         <div className="space-y-5 lg:col-span-7 xl:col-span-8">
-          {/* Date + Time Activity Composer Shell */}
           <section className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-4 sm:p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--cp-text)]">
                 Log Activity to Rolling 24h Rail
               </h2>
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
-                Phase 1 Shell • Interactive in Phase 3
+                IndexedDB Ready • Composer in Phase 3
               </span>
             </div>
 
@@ -117,7 +139,7 @@ export function LivePulseView() {
             </div>
           </section>
 
-          {/* Continuous 24h Vertical Timeline Shell */}
+          {/* Continuous 24h Vertical Timeline */}
           <section className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-4 sm:p-5">
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -127,23 +149,58 @@ export function LivePulseView() {
                 </h2>
               </div>
               <span className="font-mono text-xs text-[var(--cp-text-subtle)]">
-                Auto-expires at 24h + 1m
+                WHERE endTimestamp &gt;= Now - 24h
               </span>
             </div>
 
-            <div className="relative space-y-4 pl-6 before:absolute before:top-2 before:bottom-2 before:left-2.5 before:w-px before:bg-[var(--cp-border)]">
-              {/* Now Marker */}
+            <div className="relative space-y-3 pl-6 before:absolute before:top-2 before:bottom-2 before:left-2.5 before:w-px before:bg-[var(--cp-border)]">
               <div className="relative flex items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3.5 py-2.5">
                 <span className="absolute -left-[19px] h-2.5 w-2.5 rounded-full bg-emerald-400 ring-4 ring-[var(--cp-surface)]" />
                 <span className="text-xs font-medium text-emerald-400">
                   Live Edge • {format(now, 'HH:mm')}
                 </span>
                 <span className="text-xs text-[var(--cp-text-muted)]">
-                  Ready for IndexedDB entries in Phase 2 &amp; 3
+                  {entries.length === 0
+                    ? 'No entries in the past 24h yet'
+                    : `${entries.length} active entries`}
                 </span>
               </div>
 
-              {/* 12:00 AM Midnight Divider Preview */}
+              {entries
+                .slice()
+                .reverse()
+                .map((entry) => {
+                  const meta = CATEGORY_META[entry.category];
+                  return (
+                    <div
+                      key={entry.id}
+                      className="relative flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/60 px-3.5 py-2.5"
+                    >
+                      <span
+                        className="absolute -left-[18px] h-2 w-2 rounded-full ring-4 ring-[var(--cp-surface)]"
+                        style={{ backgroundColor: meta.hex }}
+                      />
+                      <div>
+                        <p className="text-xs font-medium text-[var(--cp-text)]">{entry.title}</p>
+                        <p className="font-mono text-[11px] text-[var(--cp-text-muted)]">
+                          {format(new Date(entry.startTimestamp), 'MMM d, HH:mm')} –{' '}
+                          {format(new Date(entry.endTimestamp), 'HH:mm')} (
+                          {formatDurationShort(entry.durationMinutes)})
+                        </p>
+                      </div>
+                      <span
+                        className="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                        style={{
+                          backgroundColor: `${meta.hex}20`,
+                          color: meta.hex,
+                        }}
+                      >
+                        {meta.shortLabel}
+                      </span>
+                    </div>
+                  );
+                })}
+
               <div className="relative flex items-center gap-2 py-1">
                 <span className="absolute -left-[18px] h-2 w-2 rounded-full bg-slate-500 ring-4 ring-[var(--cp-surface)]" />
                 <MoonStar className="h-3.5 w-3.5 text-violet-400" />
@@ -153,21 +210,20 @@ export function LivePulseView() {
                 <div className="h-px flex-1 border-t border-dashed border-violet-500/35" />
               </div>
 
-              {/* 24h Boundary Marker */}
               <div className="relative flex items-center justify-between rounded-xl border border-dashed border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/40 px-3.5 py-2.5">
                 <span className="absolute -left-[18px] h-2 w-2 rounded-full bg-slate-500 ring-4 ring-[var(--cp-surface)]" />
                 <span className="font-mono text-xs text-[var(--cp-text-muted)]">
                   Rolling Cutoff • {format(windowStart, 'MMM d, HH:mm')}
                 </span>
                 <span className="text-xs text-[var(--cp-text-subtle)]">
-                  Older entries roll into Past Days Archive
+                  Older entries drop off live view automatically
                 </span>
               </div>
             </div>
           </section>
         </div>
 
-        {/* Right: Live 24h Pulse Ring & Proportion Strip */}
+        {/* Right: Live 24h Pulse Ring */}
         <aside className="space-y-5 lg:col-span-5 xl:col-span-4">
           <section className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-5">
             <div className="mb-4 flex items-center justify-between">
@@ -176,13 +232,14 @@ export function LivePulseView() {
                   24h Behavioral Balance
                 </h2>
                 <p className="text-xs text-[var(--cp-text-muted)]">
-                  Semantic preview • Live ring connects in Phase 5
+                  {breakdown.totalLoggedMinutes > 0
+                    ? `${formatDurationShort(breakdown.totalLoggedMinutes)} logged • ${formatDurationShort(breakdown.unloggedMinutes)} unlogged`
+                    : 'Live IndexedDB totals (0m logged)'}
                 </p>
               </div>
               <Sparkles className="h-4 w-4 text-emerald-400" />
             </div>
 
-            {/* Clean SVG Donut Gauge Shell */}
             <div className="my-4 flex items-center justify-center">
               <div className="relative flex h-44 w-44 items-center justify-center">
                 <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
@@ -194,57 +251,41 @@ export function LivePulseView() {
                     stroke="var(--cp-border)"
                     strokeWidth="12"
                   />
-                  {/* Productivity 62% */}
-                  <circle
-                    cx="60"
-                    cy="60"
-                    r="46"
-                    fill="none"
-                    stroke="#10B981"
-                    strokeWidth="12"
-                    strokeDasharray="179.2 289.03"
-                    strokeDashoffset="0"
-                    strokeLinecap="butt"
-                  />
-                  {/* Fun 24% */}
-                  <circle
-                    cx="60"
-                    cy="60"
-                    r="46"
-                    fill="none"
-                    stroke="#8B5CF6"
-                    strokeWidth="12"
-                    strokeDasharray="69.37 289.03"
-                    strokeDashoffset="-179.2"
-                  />
-                  {/* Waste 14% */}
-                  <circle
-                    cx="60"
-                    cy="60"
-                    r="46"
-                    fill="none"
-                    stroke="#F43F5E"
-                    strokeWidth="12"
-                    strokeDasharray="40.46 289.03"
-                    strokeDashoffset="-248.57"
-                  />
+                  {breakdown.totalLoggedMinutes > 0 &&
+                    ringSegments.map((seg) =>
+                      seg.length > 0 ? (
+                        <circle
+                          key={seg.cat}
+                          cx="60"
+                          cy="60"
+                          r="46"
+                          fill="none"
+                          stroke={seg.hex}
+                          strokeWidth="12"
+                          strokeDasharray={`${seg.length} ${RING_CIRCUMFERENCE}`}
+                          strokeDashoffset={seg.offset}
+                        />
+                      ) : null
+                    )}
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="text-2xl font-bold tracking-tight text-[var(--cp-text)]">
-                    24h
+                  <span className="text-xl font-bold tracking-tight text-[var(--cp-text)]">
+                    {breakdown.totalLoggedMinutes > 0
+                      ? formatDurationShort(breakdown.totalLoggedMinutes)
+                      : '0m'}
                   </span>
                   <span className="text-[11px] font-medium text-[var(--cp-text-muted)]">
-                    Pulse Shell
+                    Rolling 24h
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Category Breakdown List */}
             <div className="space-y-2.5">
               {CATEGORY_ORDER.map((cat) => {
                 const meta = CATEGORY_META[cat];
-                const pct = PREVIEW_PERCENTAGES[cat];
+                const pct = pctByCat[cat];
+                const mins = minutesByCat[cat];
                 return (
                   <div
                     key={cat}
@@ -260,7 +301,7 @@ export function LivePulseView() {
                       </span>
                     </div>
                     <span className="font-mono text-xs font-semibold text-[var(--cp-text-muted)]">
-                      {pct}%
+                      {pct}% ({formatDurationShort(mins)})
                     </span>
                   </div>
                 );

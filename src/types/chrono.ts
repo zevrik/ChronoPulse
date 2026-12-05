@@ -62,3 +62,33 @@ export interface DailySummary {
   wastePct: number;
   calculatedAt: number;
 }
+
+export interface ActivityCacheRecord {
+  phraseHash: string;
+  normalizedPhrase: string;
+  category: ActivityCategory;
+  aiReasoning: string;
+  source: 'user' | 'nano' | 'cloud' | 'rule';
+  updatedAt: number;
+}
+
+export interface AppSettingsRecord {
+  id: 'singleton';
+  theme: ThemeMode;
+  lastRollupDateKey: string | null;
+  geminiApiKeys: string[];
+  cloudModel: string;
+  trendModel: string;
+  autoPruneHours: number;
+  updatedAt: number;
+}
+
+export interface ChronoPulseBackupPayload {
+  schemaVersion: 1;
+  exportedAt: number;
+  app: 'ChronoPulse';
+  timelineEntries: TimelineEntry[];
+  dailySummaries: DailySummary[];
+  activityCache: ActivityCacheRecord[];
+  settings: Omit<AppSettingsRecord, 'geminiApiKeys'>;
+}

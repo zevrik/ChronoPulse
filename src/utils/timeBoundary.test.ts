@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildDailySummaryFromCategoryMinutes,
+  calculateExactPercentages,
+  computeLive24hTotals,
+  ROLLING_WINDOW_MS,
+  splitIntervalByCalendarDay,
+} from './timeBoundary';
+import type { TimelineEntry } from '../types/chrono';
+
+describe('timeBoundary utilities', () => {
+  it('splits cross-midnight intervals accurately across calendar days', () => {
+    // Dec 4, 2026 23:00 -> Dec 5, 2026 02:00 (local time)
+    const start = new Date(2026, 11, 4, 23, 0, 0, 0).getTime();
+    const end = new Date(2026, 11, 5, 2, 0, 0, 0).getTime();
+
+    const slices = splitIntervalByCalendarDay(start, end);
+    expect(slices).toHaveLength(2);
+    expect(slices[0]).toMatchObject({ dateKey: '2026-12-04', minutes: 60 });
+    expect(slices[1]).toMatchObject({ dateKey: '2026-12-05', minutes: 120 });
+  });
+
+  it('guarantees non-empty category percentages always sum strictly to 100%', () => {
+    // 1m, 1m, 1m -> 33.33% each; Largest Remainder gives 34 + 33 + 33 = 100
+    const equal = calculateExactPercentages(1, 1, 1);
+    expect(equal.productivityPct + equal.funPct + equal.wastePct).toBe(100);
+
+    // Arbitrary uneven minutes
+    const uneven = calculateExactPercentages(137, 89, 41);
+    expect(uneven.productivityPct + uneven.funPct + uneven.wastePct).toBe(100);
+
+    // Zero minutes returns all zeros
+    expect(calculateExactPercentages(0, 0, 0)).toEqual({
+      productivityPct: 0,
+      funPct: 0,
+      wastePct: 0,
+    });
+  });
+
+  it('clips live 24h totals strictly to [Now - 24h, Now]', () => {
+    const now = new Date(2026, 11, 5, 15, 0, 0, 0).getTime();
+    const windowStart = now - ROLLING_WINDOW_MS;
+
+    // Entry spanning 2 hours across the 24h cutoff (1h before cutoff, 1h inside window)
+    const straddlingEntry: TimelineEntry = {
+      id: 'straddle',
+      startTimestamp: windowStart - 60 * 60_000,
+      endTimestamp: windowStart + 60 * 60_000,
+      durationMinutes: 120,
+      title: 'Morning planning',
+      category: 'PRODUCTIVITY',
+      aiReasoning: 'test',
+      rolledUpDate: null,
+    };
+
+    const breakdown = computeLive24hTotals([straddlingEntry], now);
+    expect(breakdown.productivityMinutes).toBe(60);
+    expect(breakdown.totalLoggedMinutes).toBe(60);
+    expect(breakdown.unloggedMinutes).toBe(1380);
+    expect(breakdown.productivityPct).toBe(100);
+  });
+
+  it('builds a DailySummary with zero task text and exact 100% sum', () => {
+    const summary = buildDailySummaryFromCategoryMinutes(
+      '2026-12-04',
+      { PRODUCTIVITY: 435, FUN: 200, WASTE: 110 },
+      123456
+    );
+    expect(summary.totalLoggedMinutes).toBe(745);
+    expect(summary.productivityPct + summary.funPct + summary.wastePct).toBe(100);
+    expect(summary.calculatedAt).toBe(123456);
+  });
+});

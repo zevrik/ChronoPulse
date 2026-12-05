@@ -1,34 +1,13 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { BarChart3, Lock, ShieldCheck } from 'lucide-react';
 import { motion } from 'motion/react';
 import { CATEGORY_META, type DailySummary } from '../types/chrono';
 
 type ArchiveRange = '7d' | '30d' | 'all';
 
-const SAMPLE_ARCHIVED_DAYS: DailySummary[] = [
-  {
-    dateKey: '2026-12-04',
-    totalLoggedMinutes: 745,
-    productivityMinutes: 435,
-    funMinutes: 200,
-    wasteMinutes: 110,
-    productivityPct: 58,
-    funPct: 27,
-    wastePct: 15,
-    calculatedAt: 0,
-  },
-  {
-    dateKey: '2026-12-03',
-    totalLoggedMinutes: 660,
-    productivityMinutes: 422,
-    funMinutes: 158,
-    wasteMinutes: 80,
-    productivityPct: 64,
-    funPct: 24,
-    wastePct: 12,
-    calculatedAt: 0,
-  },
-];
+interface PastDaysArchiveViewProps {
+  summaries: DailySummary[];
+}
 
 function formatDuration(minutes: number): string {
   const hrs = Math.floor(minutes / 60);
@@ -36,8 +15,14 @@ function formatDuration(minutes: number): string {
   return `${hrs}h ${mins}m`;
 }
 
-export function PastDaysArchiveView() {
+export function PastDaysArchiveView({ summaries }: PastDaysArchiveViewProps) {
   const [range, setRange] = useState<ArchiveRange>('7d');
+
+  const visibleSummaries = useMemo(() => {
+    if (range === '7d') return summaries.slice(0, 7);
+    if (range === '30d') return summaries.slice(0, 30);
+    return summaries;
+  }, [range, summaries]);
 
   return (
     <motion.div
@@ -88,7 +73,7 @@ export function PastDaysArchiveView() {
         </div>
       </div>
 
-      {/* Preview Daily Summary Cards */}
+      {/* Daily Summary Cards from IndexedDB */}
       <section className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -99,70 +84,82 @@ export function PastDaysArchiveView() {
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--cp-text-muted)]">
             <ShieldCheck className="h-3 w-3 text-emerald-400" />
-            Preview Layout • Live IndexedDB Rollups in Phase 2 &amp; 4
+            {summaries.length} days persisted in IndexedDB
           </span>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          {SAMPLE_ARCHIVED_DAYS.map((day) => (
-            <article
-              key={day.dateKey}
-              className="space-y-3 rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/50 p-4"
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-sm font-semibold text-[var(--cp-text)]">
-                  {day.dateKey}
-                </span>
-                <span className="text-xs text-[var(--cp-text-muted)]">
-                  {formatDuration(day.totalLoggedMinutes)} logged
-                </span>
-              </div>
+        {visibleSummaries.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/40 px-5 py-10 text-center">
+            <p className="text-sm font-medium text-[var(--cp-text)]">
+              No past-day rollups archived yet
+            </p>
+            <p className="mt-1 text-xs text-[var(--cp-text-muted)]">
+              Once a calendar day completes past 12:00 AM (or you restore a JSON backup), its
+              category totals and percentages will appear here—never individual task titles.
+            </p>
+          </div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {visibleSummaries.map((day) => (
+              <article
+                key={day.dateKey}
+                className="space-y-3 rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/50 p-4"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-sm font-semibold text-[var(--cp-text)]">
+                    {day.dateKey}
+                  </span>
+                  <span className="text-xs text-[var(--cp-text-muted)]">
+                    {formatDuration(day.totalLoggedMinutes)} logged
+                  </span>
+                </div>
 
-              {/* 100% Stacked Bar */}
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--cp-border)]">
-                <div
-                  style={{
-                    width: `${day.productivityPct}%`,
-                    backgroundColor: CATEGORY_META.PRODUCTIVITY.hex,
-                  }}
-                />
-                <div
-                  style={{
-                    width: `${day.funPct}%`,
-                    backgroundColor: CATEGORY_META.FUN.hex,
-                  }}
-                />
-                <div
-                  style={{
-                    width: `${day.wastePct}%`,
-                    backgroundColor: CATEGORY_META.WASTE.hex,
-                  }}
-                />
-              </div>
+                {/* 100% Stacked Bar */}
+                <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--cp-border)]">
+                  <div
+                    style={{
+                      width: `${day.productivityPct}%`,
+                      backgroundColor: CATEGORY_META.PRODUCTIVITY.hex,
+                    }}
+                  />
+                  <div
+                    style={{
+                      width: `${day.funPct}%`,
+                      backgroundColor: CATEGORY_META.FUN.hex,
+                    }}
+                  />
+                  <div
+                    style={{
+                      width: `${day.wastePct}%`,
+                      backgroundColor: CATEGORY_META.WASTE.hex,
+                    }}
+                  />
+                </div>
 
-              <div className="grid grid-cols-3 gap-2 text-xs">
-                <div>
-                  <p className="text-[var(--cp-text-muted)]">Productivity</p>
-                  <p className="font-mono font-semibold text-emerald-400">
-                    {day.productivityPct}% ({formatDuration(day.productivityMinutes)})
-                  </p>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <p className="text-[var(--cp-text-muted)]">Productivity</p>
+                    <p className="font-mono font-semibold text-emerald-400">
+                      {day.productivityPct}% ({formatDuration(day.productivityMinutes)})
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[var(--cp-text-muted)]">Fun</p>
+                    <p className="font-mono font-semibold text-violet-400">
+                      {day.funPct}% ({formatDuration(day.funMinutes)})
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[var(--cp-text-muted)]">Waste</p>
+                    <p className="font-mono font-semibold text-rose-400">
+                      {day.wastePct}% ({formatDuration(day.wasteMinutes)})
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-[var(--cp-text-muted)]">Fun</p>
-                  <p className="font-mono font-semibold text-violet-400">
-                    {day.funPct}% ({formatDuration(day.funMinutes)})
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[var(--cp-text-muted)]">Waste</p>
-                  <p className="font-mono font-semibold text-rose-400">
-                    {day.wastePct}% ({formatDuration(day.wasteMinutes)})
-                  </p>
-                </div>
-              </div>
-            </article>
-          ))}
-        </div>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
     </motion.div>
   );
