@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { format, subHours } from 'date-fns';
 import { Clock, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
+import { classifyActivityWithHybridAi } from '../ai/geminiEngine';
 import {
   deleteTimelineEntry,
   saveActivityCache,
@@ -14,7 +15,6 @@ import {
   type ActivityCategory,
   type TimelineEntry,
 } from '../types/chrono';
-import { classifyActivityFast } from '../utils/quickClassifier';
 import { computeLive24hTotals } from '../utils/timeBoundary';
 import { ActivityComposer, type GapPrefillRequest } from './ActivityComposer';
 import { RollingTimeline } from './RollingTimeline';
@@ -25,6 +25,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 46; // 289.0265
 interface LivePulseViewProps {
   entries: TimelineEntry[];
   nowMs: number;
+  apiKeys: string[];
+  cloudModel: string;
   onActivityMutated?: () => void;
 }
 
@@ -36,7 +38,13 @@ function formatDurationShort(minutes: number): string {
   return `${hrs}h ${mins}m`;
 }
 
-export function LivePulseView({ entries, nowMs, onActivityMutated }: LivePulseViewProps) {
+export function LivePulseView({
+  entries,
+  nowMs,
+  apiKeys,
+  cloudModel,
+  onActivityMutated,
+}: LivePulseViewProps) {
   const [prefillRange, setPrefillRange] = useState<GapPrefillRequest | null>(null);
 
   const now = new Date(nowMs);
@@ -80,7 +88,10 @@ export function LivePulseView({ entries, nowMs, onActivityMutated }: LivePulseVi
     let aiReasoning: string;
 
     if (input.manualCategory === 'AUTO') {
-      const classified = await classifyActivityFast(input.title);
+      const classified = await classifyActivityWithHybridAi(input.title, {
+        apiKeys,
+        cloudModel,
+      });
       category = classified.category;
       aiReasoning = classified.aiReasoning;
     } else {

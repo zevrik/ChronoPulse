@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "date-fns": "^4.1.0",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",

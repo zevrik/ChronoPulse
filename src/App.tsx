@@ -2,17 +2,25 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import { Header } from './components/Header';
 import { LivePulseView } from './components/LivePulseView';
+import { MorningRecapModal } from './components/MorningRecapModal';
+import { OnboardingModal } from './components/OnboardingModal';
 import { PastDaysArchiveView } from './components/PastDaysArchiveView';
 import { SettingsBackupDrawer } from './components/SettingsBackupDrawer';
+import { seedDemoWorkspace } from './db/demoSeeder';
 import { useChronoStorage } from './hooks/useChronoStorage';
+import { useMidnightRollup } from './hooks/useMidnightRollup';
 import type { ActiveTab } from './types/chrono';
 import { detectAiEngineStatus, type AiEngineStatus } from './utils/aiStatus';
+
+const ONBOARDED_KEY = 'chronopulse.onboarded';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('live');
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
 
   const {
+    isReady,
     nowMs,
     refreshNow,
     settings,
@@ -21,10 +29,17 @@ export function App() {
     cacheCount,
     totalStoredEntriesCount,
     setTheme,
-    setPrimaryApiKey,
+    setApiKeys,
+    setCloudModel,
   } = useChronoStorage();
 
-  const primaryApiKey = settings.geminiApiKeys[0] ?? '';
+  const { recapSummary, dismissRecap, runRollupNow } = useMidnightRollup({
+    isReady,
+    nowMs,
+    lastRollupDateKey: settings.lastRollupDateKey,
+    apiKeys: settings.geminiApiKeys,
+    cloudModel: settings.cloudModel,
+  });
 
   const [aiStatus, setAiStatus] = useState<AiEngineStatus>({
     tier: 'demo-mode',
@@ -32,6 +47,25 @@ export function App() {
     detailText: 'Inspecting Chrome Built-in AI availability',
     isLocalReady: false,
   });
+
+  // Show onboarding once on a fresh, empty workspace
+  useEffect(() => {
+    if (!isReady) return;
+    const alreadyOnboarded = window.localStorage.getItem(ONBOARDED_KEY) === '1';
+    if (
+      !alreadyOnboarded &&
+      totalStoredEntriesCount === 0 &&
+      dailySummaries.length === 0 &&
+      settings.geminiApiKeys.length === 0
+    ) {
+      setIsOnboardingOpen(true);
+    }
+  }, [
+    isReady,
+    totalStoredEntriesCount,
+    dailySummaries.length,
+    settings.geminiApiKeys.length,
+  ]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -44,16 +78,26 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void detectAiEngineStatus(Boolean(primaryApiKey)).then((status) => {
+    void detectAiEngineStatus(settings.geminiApiKeys.length > 0).then((status) => {
       if (!cancelled) setAiStatus(status);
     });
     return () => {
       cancelled = true;
     };
-  }, [primaryApiKey]);
+  }, [settings.geminiApiKeys]);
 
   const handleToggleTheme = () => {
     void setTheme(settings.theme === 'dark' ? 'light' : 'dark');
+  };
+
+  const handleCloseOnboarding = () => {
+    window.localStorage.setItem(ONBOARDED_KEY, '1');
+    setIsOnboardingOpen(false);
+  };
+
+  const handleLoadDemoData = async () => {
+    await seedDemoWorkspace(Date.now());
+    refreshNow();
   };
 
   return (
@@ -75,6 +119,8 @@ export function App() {
                 key="live"
                 entries={rollingEntries}
                 nowMs={nowMs}
+                apiKeys={settings.geminiApiKeys}
+                cloudModel={settings.cloudModel}
                 onActivityMutated={refreshNow}
               />
             ) : (
@@ -89,13 +135,33 @@ export function App() {
           theme={settings.theme}
           onToggleTheme={handleToggleTheme}
           aiStatus={aiStatus}
-          apiKeyInput={primaryApiKey}
-          onSaveApiKey={setPrimaryApiKey}
+          apiKeys={settings.geminiApiKeys}
+          cloudModel={settings.cloudModel}
+          onSaveApiKeys={setApiKeys}
+          onSaveCloudModel={setCloudModel}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          onRunRollupNow={runRollupNow}
+          onLoadDemoData={handleLoadDemoData}
           rollingCount={rollingEntries.length}
           totalEntriesCount={totalStoredEntriesCount}
           summariesCount={dailySummaries.length}
           cacheCount={cacheCount}
           autoPruneHours={settings.autoPruneHours}
+        />
+
+        <MorningRecapModal
+          summary={recapSummary}
+          onClose={dismissRecap}
+          onViewArchive={() => setActiveTab('archive')}
+        />
+
+        <OnboardingModal
+          isOpen={isOnboardingOpen}
+          aiStatus={aiStatus}
+          initialKeys={settings.geminiApiKeys}
+          onClose={handleCloseOnboarding}
+          onSaveApiKeys={setApiKeys}
+          onLoadDemoData={handleLoadDemoData}
         />
       </div>
     </MotionConfig>

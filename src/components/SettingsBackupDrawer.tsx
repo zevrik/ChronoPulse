@@ -6,11 +6,13 @@ import {
   FileSpreadsheet,
   KeyRound,
   Moon,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Sun,
   Trash2,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -30,8 +32,13 @@ interface SettingsBackupDrawerProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   aiStatus: AiEngineStatus;
-  apiKeyInput: string;
-  onSaveApiKey: (key: string) => Promise<void> | void;
+  apiKeys: string[];
+  cloudModel: string;
+  onSaveApiKeys: (keys: string[]) => Promise<void>;
+  onSaveCloudModel: (model: string) => Promise<void>;
+  onOpenOnboarding: () => void;
+  onRunRollupNow: () => Promise<void>;
+  onLoadDemoData: () => Promise<void>;
   rollingCount: number;
   totalEntriesCount: number;
   summariesCount: number;
@@ -45,15 +52,21 @@ export function SettingsBackupDrawer({
   theme,
   onToggleTheme,
   aiStatus,
-  apiKeyInput,
-  onSaveApiKey,
+  apiKeys,
+  cloudModel,
+  onSaveApiKeys,
+  onSaveCloudModel,
+  onOpenOnboarding,
+  onRunRollupNow,
+  onLoadDemoData,
   rollingCount,
   totalEntriesCount,
   summariesCount,
   cacheCount,
   autoPruneHours,
 }: SettingsBackupDrawerProps) {
-  const [draftKey, setDraftKey] = useState(apiKeyInput);
+  const [draftKeysText, setDraftKeysText] = useState(apiKeys.join('\n'));
+  const [draftModel, setDraftModel] = useState(cloudModel);
   const [statusNotice, setStatusNotice] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -63,25 +76,32 @@ export function SettingsBackupDrawer({
 
   useEffect(() => {
     if (isOpen) {
-      setDraftKey(apiKeyInput);
+      setDraftKeysText(apiKeys.join('\n'));
+      setDraftModel(cloudModel);
     }
-  }, [apiKeyInput, isOpen]);
+  }, [apiKeys, cloudModel, isOpen]);
 
-  const handleSaveKey = async (event: React.FormEvent) => {
+  const handleSaveAiConfig = async (event: React.FormEvent) => {
     event.preventDefault();
     setIsBusy(true);
     try {
-      await onSaveApiKey(draftKey.trim());
+      const parsedKeys = draftKeysText
+        .split(/[\n,]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      await onSaveApiKeys(parsedKeys);
+      await onSaveCloudModel(draftModel);
       setStatusNotice({
         type: 'success',
-        text: draftKey.trim()
-          ? 'Google AI Studio key saved locally in IndexedDB.'
-          : 'API key cleared. Using local rules / Chrome Nano when available.',
+        text:
+          parsedKeys.length > 0
+            ? `Saved ${parsedKeys.length} Gemini key${parsedKeys.length > 1 ? 's (429 rotation enabled)' : ''} with model ${draftModel.trim() || 'gemini-3.1-flash-lite'}.`
+            : 'API keys cleared. Using Chrome Nano or local Demo Mode rules.',
       });
     } catch (error) {
       setStatusNotice({
         type: 'error',
-        text: error instanceof Error ? error.message : 'Failed to save API key.',
+        text: error instanceof Error ? error.message : 'Failed to save AI configuration.',
       });
     } finally {
       setIsBusy(false);
@@ -203,7 +223,7 @@ export function SettingsBackupDrawer({
                   Local Storage &amp; AI Engine
                 </h2>
                 <p className="text-xs text-[var(--cp-text-muted)]">
-                  IndexedDB persistence (Dexie.js) &amp; Gemini routing
+                  IndexedDB persistence (Dexie.js) &amp; hybrid Gemini routing
                 </p>
               </div>
               <button
@@ -259,9 +279,52 @@ export function SettingsBackupDrawer({
                   </div>
                 </div>
                 <p className="text-[11px] text-[var(--cp-text-subtle)]">
-                  Total raw entries in store: {totalEntriesCount} (auto-pruned after {autoPruneHours}h once
-                  committed to dailySummaries).
+                  Total raw entries in store: {totalEntriesCount} (auto-pruned after{' '}
+                  {autoPruneHours}h once committed to dailySummaries).
                 </p>
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={async () => {
+                      setIsBusy(true);
+                      try {
+                        await onRunRollupNow();
+                        setStatusNotice({
+                          type: 'success',
+                          text: 'Midnight rollup check completed.',
+                        });
+                      } finally {
+                        setIsBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface)] px-3 py-2 text-[11px] font-medium text-[var(--cp-text)] transition hover:border-emerald-500/40"
+                  >
+                    <RefreshCw className="h-3 w-3 text-emerald-400" />
+                    <span>Run Rollup Now</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={async () => {
+                      setIsBusy(true);
+                      try {
+                        await onLoadDemoData();
+                        setStatusNotice({
+                          type: 'success',
+                          text: 'Loaded sample 24h timeline and 3 past-day summaries.',
+                        });
+                      } finally {
+                        setIsBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface)] px-3 py-2 text-[11px] font-medium text-[var(--cp-text)] transition hover:border-violet-500/40"
+                  >
+                    <Wand2 className="h-3 w-3 text-violet-400" />
+                    <span>Load Demo Data</span>
+                  </button>
+                </div>
               </section>
 
               {/* Theme Switch */}
@@ -293,9 +356,9 @@ export function SettingsBackupDrawer({
                 </div>
               </section>
 
-              {/* AI Engine Tier Status */}
+              {/* AI Engine Tier Status & Multi-Key Rotation */}
               <section className="space-y-3 rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/60 p-4">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     {aiStatus.tier === 'nano-local' ? (
                       <Cpu className="h-4 w-4 text-emerald-400" />
@@ -309,31 +372,50 @@ export function SettingsBackupDrawer({
                       <p className="text-xs text-[var(--cp-text-muted)]">{aiStatus.detailText}</p>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenOnboarding();
+                    }}
+                    className="shrink-0 rounded-lg border border-[var(--cp-border)] bg-[var(--cp-surface)] px-2 py-1 text-[11px] font-medium text-[var(--cp-text-muted)] hover:text-[var(--cp-text)]"
+                  >
+                    Wizard
+                  </button>
                 </div>
 
-                <form onSubmit={handleSaveKey} className="space-y-2.5 pt-1">
+                <form onSubmit={handleSaveAiConfig} className="space-y-2.5 pt-1">
                   <label
                     htmlFor="gemini-byok-input"
                     className="flex items-center gap-1.5 text-xs font-medium text-[var(--cp-text-muted)]"
                   >
                     <KeyRound className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>Google AI Studio Free Key (BYOK Fallback)</span>
+                    <span>Google AI Studio Keys (1–3 keys, newline/comma separated)</span>
                   </label>
-                  <div className="flex gap-2">
+                  <textarea
+                    id="gemini-byok-input"
+                    rows={2}
+                    value={draftKeysText}
+                    onChange={(e) => setDraftKeysText(e.target.value)}
+                    placeholder="AIza... (stored only in IndexedDB)"
+                    className="w-full rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface)] px-3 py-2 font-mono text-xs text-[var(--cp-text)] placeholder:text-[var(--cp-text-subtle)] focus:border-emerald-500/60 focus:outline-none"
+                  />
+
+                  <div className="flex items-center gap-2">
                     <input
-                      id="gemini-byok-input"
-                      type="password"
-                      value={draftKey}
-                      onChange={(e) => setDraftKey(e.target.value)}
-                      placeholder="AIza... (stored only in IndexedDB)"
-                      className="flex-1 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface)] px-3 py-2 text-xs text-[var(--cp-text)] placeholder:text-[var(--cp-text-subtle)] focus:border-emerald-500/60 focus:outline-none"
+                      type="text"
+                      aria-label="Cloud model name"
+                      value={draftModel}
+                      onChange={(e) => setDraftModel(e.target.value)}
+                      placeholder="gemini-3.1-flash-lite"
+                      className="flex-1 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface)] px-3 py-2 font-mono text-xs text-[var(--cp-text)] focus:border-emerald-500/60 focus:outline-none"
                     />
                     <button
                       type="submit"
                       disabled={isBusy}
                       className="rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
                     >
-                      Save
+                      Save AI
                     </button>
                   </div>
                 </form>

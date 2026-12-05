@@ -97,6 +97,16 @@ export function useChronoStorage() {
     await updateSettings({ geminiApiKeys: nextKeys }, chronoDb);
   };
 
+  const setApiKeys = async (keys: string[]) => {
+    const cleaned = Array.from(new Set(keys.map((k) => k.trim()).filter(Boolean)));
+    await updateSettings({ geminiApiKeys: cleaned }, chronoDb);
+  };
+
+  const setCloudModel = async (cloudModel: string) => {
+    const trimmed = cloudModel.trim() || 'gemini-3.1-flash-lite';
+    await updateSettings({ cloudModel: trimmed }, chronoDb);
+  };
+
   const refreshNow = () => {
     setNowMs(Date.now());
   };
@@ -112,5 +122,7 @@ export function useChronoStorage() {
     totalStoredEntriesCount,
     setTheme,
     setPrimaryApiKey,
+    setApiKeys,
+    setCloudModel,
   };
 }
