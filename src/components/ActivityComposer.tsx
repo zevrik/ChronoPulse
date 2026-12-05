@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   CATEGORY_META,
+  CATEGORY_ORDER,
   type ActivityCategory,
   type TimelineEntry,
 } from '../types/chrono';
@@ -40,8 +41,6 @@ interface ActivityComposerProps {
     manualCategory: ActivityCategory | 'AUTO';
   }) => Promise<void>;
 }
-
-const CATEGORIES: ActivityCategory[] = ['PRODUCTIVITY', 'FUN', 'WASTE'];
 
 export function ActivityComposer({
   nowMs,
@@ -358,7 +357,7 @@ export function ActivityComposer({
               <Sparkles className="h-3 w-3" />
               <span>Auto</span>
             </button>
-            {CATEGORIES.map((cat) => {
+            {CATEGORY_ORDER.map((cat) => {
               const meta = CATEGORY_META[cat];
               const isSelected = manualCategory === cat;
               return (

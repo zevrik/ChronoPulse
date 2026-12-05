@@ -7,6 +7,7 @@ import { classifyByLocalHeuristics } from '../utils/quickClassifier';
 
 interface LanguageModelSession {
   prompt: (input: string) => Promise<string>;
+  clone?: () => Promise<LanguageModelSession>;
   destroy?: () => void;
 }
 
@@ -31,14 +32,27 @@ export interface AiClassificationResult {
   engine: 'cache' | 'nano' | 'cloud' | 'rule';
 }
 
-const VALID_CATEGORIES = new Set<ActivityCategory>(['PRODUCTIVITY', 'FUN', 'WASTE']);
+// Compact single-letter codes cut output tokens & LLM latency dramatically
+const CODE_TO_CATEGORY: Record<string, ActivityCategory> = {
+  P: 'PRODUCTIVITY',
+  PRODUCTIVITY: 'PRODUCTIVITY',
+  N: 'NECESSARY',
+  NECESSARY: 'NECESSARY',
+  F: 'FUN',
+  FUN: 'FUN',
+  W: 'WASTE',
+  WASTE: 'WASTE',
+};
 
-const SYSTEM_PROMPT = `You are ChronoPulse's behavioral telemetry classifier.
-Classify each user activity into exactly one category:
-- PRODUCTIVITY: deep work, coding, building, studying, writing, planning, exercise, career/learning tasks.
-- FUN: intentional leisure, movies, gaming, music, socializing, meals, walks, rest.
-- WASTE: passive doomscrolling, reels/shorts, aimless distraction, procrastination.
-Respond concisely with JSON only.`;
+const COMPACT_SYSTEM_PROMPT =
+  'Classify activity: P=work/study/code, N=necessary(sleep/toothbrush/fresh/bath/meals/chores), F=fun/leisure, W=waste/doomscroll. JSON only.';
+
+let cachedNanoSessionPromise: Promise<LanguageModelSession | null> | null = null;
+
+function mapCategoryToken(raw: unknown): ActivityCategory | null {
+  if (typeof raw !== 'string') return null;
+  return CODE_TO_CATEGORY[raw.trim().toUpperCase()] ?? null;
+}
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim();
@@ -77,42 +91,71 @@ function isModelUnavailableError(error: unknown): boolean {
   return msg.includes('404') || msg.toLowerCase().includes('not found');
 }
 
-async function classifyWithChromeNano(title: string): Promise<{
-  category: ActivityCategory;
-  aiReasoning: string;
-} | null> {
+async function getReusableNanoSession(): Promise<LanguageModelSession | null> {
   if (typeof window === 'undefined') return null;
   const lm = (window as unknown as { LanguageModel?: LanguageModelGlobal }).LanguageModel;
   if (!lm?.availability || !lm?.create) return null;
 
-  try {
-    const status = await lm.availability();
-    if (status !== 'available') return null;
-
-    const session = await lm.create({
-      systemPrompt: SYSTEM_PROMPT,
-    });
-    try {
-      const prompt = `Classify this activity: "${title}". Return JSON: {"category":"PRODUCTIVITY|FUN|WASTE","reasoning":"short 1-sentence reason"}`;
-      const raw = await session.prompt(prompt);
-      const parsed = extractJsonObject(raw);
-      const cat = typeof parsed?.category === 'string' ? parsed.category.toUpperCase() : '';
-      if (!VALID_CATEGORIES.has(cat as ActivityCategory)) {
+  if (!cachedNanoSessionPromise) {
+    cachedNanoSessionPromise = (async () => {
+      try {
+        const status = await lm.availability!();
+        if (status !== 'available') return null;
+        return await lm.create!({ systemPrompt: COMPACT_SYSTEM_PROMPT });
+      } catch {
         return null;
       }
+    })();
+  }
+
+  const baseSession = await cachedNanoSessionPromise;
+  if (!baseSession) {
+    cachedNanoSessionPromise = null;
+    return null;
+  }
+
+  if (baseSession.clone) {
+    try {
+      return await baseSession.clone();
+    } catch {
+      return baseSession;
+    }
+  }
+  return baseSession;
+}
+
+async function classifyWithChromeNano(title: string): Promise<{
+  category: ActivityCategory;
+  aiReasoning: string;
+} | null> {
+  try {
+    const session = await getReusableNanoSession();
+    if (!session) return null;
+
+    const shouldDestroy = session.clone !== undefined;
+    try {
+      const raw = await session.prompt(`"${title}" -> {"c":"P|N|F|W","r":"2-4 word tag"}`);
+      const parsed = extractJsonObject(raw);
+      const category = mapCategoryToken(parsed?.c ?? parsed?.category);
+      if (!category) return null;
+
+      const reasonRaw = parsed?.r ?? parsed?.reasoning;
       const reasoning =
-        typeof parsed?.reasoning === 'string' && parsed.reasoning.trim()
-          ? parsed.reasoning.trim()
-          : 'Classified locally by Chrome Gemini Nano';
+        typeof reasonRaw === 'string' && reasonRaw.trim()
+          ? reasonRaw.trim()
+          : 'Chrome Gemini Nano';
 
       return {
-        category: cat as ActivityCategory,
+        category,
         aiReasoning: `${reasoning} (Gemini Nano)`,
       };
     } finally {
-      session.destroy?.();
+      if (shouldDestroy) {
+        session.destroy?.();
+      }
     }
   } catch {
+    cachedNanoSessionPromise = null;
     return null;
   }
 }
@@ -129,6 +172,14 @@ async function callGeminiBatchWithKeyRotation(
     new Set([primaryModel.trim() || 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'])
   );
 
+  // Ultra-compact payload minimizes input & output tokens for lowest latency
+  const compactInput =
+    items.length === 1
+      ? `${COMPACT_SYSTEM_PROMPT}\n"${items[0].title}"`
+      : `${COMPACT_SYSTEM_PROMPT}\n${items.map((i) => `${i.id}:${i.title}`).join('\n')}`;
+
+  const isSingle = items.length === 1;
+
   for (const apiKey of cleanKeys) {
     const ai = new GoogleGenAI({ apiKey });
 
@@ -136,19 +187,11 @@ async function callGeminiBatchWithKeyRotation(
       try {
         const response = await ai.models.generateContent({
           model,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `${SYSTEM_PROMPT}\n\nClassify each activity below:\n${JSON.stringify(
-                    items.map((item) => ({ id: item.id, title: item.title }))
-                  )}`,
-                },
-              ],
-            },
-          ],
+          contents: compactInput,
           config: {
+            temperature: 0,
+            maxOutputTokens: isSingle ? 36 : Math.min(384, items.length * 28 + 24),
+            thinkingConfig: { thinkingBudget: 0 },
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -159,13 +202,13 @@ async function callGeminiBatchWithKeyRotation(
                     type: Type.OBJECT,
                     properties: {
                       id: { type: Type.STRING },
-                      category: {
+                      c: {
                         type: Type.STRING,
-                        enum: ['PRODUCTIVITY', 'FUN', 'WASTE'],
+                        enum: ['P', 'N', 'F', 'W'],
                       },
-                      reasoning: { type: Type.STRING },
+                      r: { type: Type.STRING },
                     },
-                    required: ['id', 'category', 'reasoning'],
+                    required: ['id', 'c', 'r'],
                   },
                 },
               },
@@ -183,17 +226,23 @@ async function callGeminiBatchWithKeyRotation(
         for (const row of list) {
           if (!row || typeof row !== 'object') continue;
           const record = row as Record<string, unknown>;
-          const id = typeof record.id === 'string' ? record.id : '';
-          const cat =
-            typeof record.category === 'string' ? record.category.toUpperCase() : '';
-          if (!id || !VALID_CATEGORIES.has(cat as ActivityCategory)) continue;
+          const id =
+            typeof record.id === 'string' && record.id
+              ? record.id
+              : isSingle
+                ? items[0].id
+                : '';
+          const category = mapCategoryToken(record.c ?? record.category);
+          if (!id || !category) continue;
 
+          const reasonRaw = record.r ?? record.reasoning;
           const reasoning =
-            typeof record.reasoning === 'string' && record.reasoning.trim()
-              ? record.reasoning.trim()
+            typeof reasonRaw === 'string' && reasonRaw.trim()
+              ? reasonRaw.trim()
               : `Classified by ${model}`;
+
           map.set(id, {
-            category: cat as ActivityCategory,
+            category,
             aiReasoning: `${reasoning} (${model})`,
           });
         }
@@ -203,14 +252,11 @@ async function callGeminiBatchWithKeyRotation(
         }
       } catch (error) {
         if (isQuotaOrRateLimitError(error)) {
-          // Rotate to next BYOK key immediately on 429 / RESOURCE_EXHAUSTED
           break;
         }
         if (isModelUnavailableError(error)) {
-          // Try next model candidate with the same key
           continue;
         }
-        // Other transient/network error: rotate to next key
         break;
       }
     }
@@ -220,11 +266,12 @@ async function callGeminiBatchWithKeyRotation(
 }
 
 /**
- * Tiered Hybrid Classifier:
+ * Low-Latency Tiered Hybrid Classifier:
  * 1) SHA-256 IndexedDB cache (< 1ms, 0 tokens)
- * 2) Chrome Built-in AI (window.LanguageModel / Gemini Nano)
- * 3) Google AI Studio BYOK (gemini-3.1-flash-lite) with multi-key 429 rotation
- * 4) Deterministic local heuristic rules fallback
+ * 2) High-confidence local routine fast-path (< 1ms, 0 tokens — sleep, toothbrush, fresh, etc.)
+ * 3) Chrome Built-in AI (reusable Gemini Nano session)
+ * 4) Google AI Studio BYOK (compact prompt + thinkingBudget: 0 + key rotation)
+ * 5) Local heuristic fallback
  */
 export async function classifyActivityWithHybridAi(
   title: string,
@@ -238,6 +285,16 @@ export async function classifyActivityWithHybridAi(
       category: cached.category,
       aiReasoning: `${cached.aiReasoning} (SHA-256 cache)`,
       engine: 'cache',
+    };
+  }
+
+  const fastRule = classifyByLocalHeuristics(title);
+  if (fastRule.confident) {
+    await saveActivityCache(title, fastRule.category, fastRule.aiReasoning, 'rule', db);
+    return {
+      category: fastRule.category,
+      aiReasoning: fastRule.aiReasoning,
+      engine: 'rule',
     };
   }
 
@@ -269,17 +326,17 @@ export async function classifyActivityWithHybridAi(
     }
   }
 
-  const rule = classifyByLocalHeuristics(title);
-  await saveActivityCache(title, rule.category, rule.aiReasoning, 'rule', db);
+  await saveActivityCache(title, fastRule.category, fastRule.aiReasoning, 'rule', db);
   return {
-    ...rule,
+    category: fastRule.category,
+    aiReasoning: fastRule.aiReasoning,
     engine: 'rule',
   };
 }
 
 /**
- * Batches multiple unclassified entries into a single cloud JSON call (1 API call/day)
- * during post-12:00 AM midnight rollup, after checking cache and local Gemini Nano.
+ * Batches multiple unclassified entries into a single compact cloud JSON call
+ * during post-12:00 AM midnight rollup, after checking cache, fast rules, and Gemini Nano.
  */
 export async function classifyEntriesBatchWithHybridAi(
   items: Array<{ id: string; title: string }>,
@@ -296,6 +353,17 @@ export async function classifyEntriesBatchWithHybridAi(
         category: cached.category,
         aiReasoning: `${cached.aiReasoning} (SHA-256 cache)`,
         engine: 'cache',
+      });
+      continue;
+    }
+
+    const fastRule = classifyByLocalHeuristics(item.title);
+    if (fastRule.confident) {
+      await saveActivityCache(item.title, fastRule.category, fastRule.aiReasoning, 'rule', db);
+      results.set(item.id, {
+        category: fastRule.category,
+        aiReasoning: fastRule.aiReasoning,
+        engine: 'rule',
       });
       continue;
     }
@@ -334,7 +402,11 @@ export async function classifyEntriesBatchWithHybridAi(
     if (!results.has(item.id)) {
       const rule = classifyByLocalHeuristics(item.title);
       await saveActivityCache(item.title, rule.category, rule.aiReasoning, 'rule', db);
-      results.set(item.id, { ...rule, engine: 'rule' });
+      results.set(item.id, {
+        category: rule.category,
+        aiReasoning: rule.aiReasoning,
+        engine: 'rule',
+      });
     }
   }
 
@@ -370,15 +442,19 @@ export async function generateWeeklyBalanceInsight(
   const avgProd = Math.round(
     recent.reduce((sum, d) => sum + d.productivityPct, 0) / recent.length
   );
+  const avgNec = Math.round(
+    recent.reduce((sum, d) => sum + (d.necessaryPct ?? 0), 0) / recent.length
+  );
   const avgFun = Math.round(recent.reduce((sum, d) => sum + d.funPct, 0) / recent.length);
-  const avgWaste = Math.max(0, 100 - avgProd - avgFun);
+  const avgWaste = Math.max(0, 100 - avgProd - avgNec - avgFun);
 
   const numericPayload = recent.map((d) => ({
-    date: d.dateKey,
-    totalMinutes: d.totalLoggedMinutes,
-    productivityPct: d.productivityPct,
-    funPct: d.funPct,
-    wastePct: d.wastePct,
+    d: d.dateKey,
+    m: d.totalLoggedMinutes,
+    P: d.productivityPct,
+    N: d.necessaryPct ?? 0,
+    F: d.funPct,
+    W: d.wastePct,
   }));
 
   const keys = (options.apiKeys ?? []).map((k) => k.trim()).filter(Boolean);
@@ -392,19 +468,13 @@ export async function generateWeeklyBalanceInsight(
       try {
         const response = await ai.models.generateContent({
           model,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `Analyze these aggregated daily time percentages (no task details exist) and provide a concise behavioral balance insight:\n${JSON.stringify(
-                    numericPayload
-                  )}`,
-                },
-              ],
-            },
-          ],
+          contents: `Analyze aggregated daily % (P=Productivity, N=Necessary, F=Fun, W=Waste):\n${JSON.stringify(
+            numericPayload
+          )}`,
           config: {
+            temperature: 0.2,
+            maxOutputTokens: 160,
+            thinkingConfig: { thinkingBudget: 0 },
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -439,14 +509,14 @@ export async function generateWeeklyBalanceInsight(
   }
 
   return {
-    headline: `${avgProd}% Productivity • ${avgFun}% Fun • ${avgWaste}% Waste`,
+    headline: `${avgProd}% Productive • ${avgNec}% Necessary • ${avgFun}% Fun • ${avgWaste}% Waste`,
     insight: `Across your last ${recent.length} archived ${
       recent.length === 1 ? 'day' : 'days'
-    }, you averaged ${avgProd}% focused productivity and ${avgWaste}% time waste.`,
+    }, you averaged ${avgProd}% focused work, ${avgNec}% daily necessities, and ${avgWaste}% waste.`,
     suggestion:
       avgWaste > 20
-        ? 'Consider replacing one recurring late-night drift block with intentional rest or leisure.'
-        : 'Strong balance—keep protecting your deep-work blocks while preserving intentional leisure.',
+        ? 'Consider replacing one recurring drift block with extra sleep or intentional leisure.'
+        : 'Healthy daily rhythm—protect your sleep/necessities baseline while sustaining deep work.',
     sourceLabel: 'Local Statistical Insight',
   };
 }

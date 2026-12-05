@@ -88,7 +88,7 @@ describe('Phase 7 end-to-end time-boundary & midnight simulations', () => {
     });
 
     try {
-      const result = await classifyActivityWithHybridAi('Watched indie cinema', {
+      const result = await classifyActivityWithHybridAi('Attended live standup showcase', {
         apiKeys: [],
         db,
       });

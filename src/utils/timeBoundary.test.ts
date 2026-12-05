@@ -22,18 +22,20 @@ describe('timeBoundary utilities', () => {
     expect(slices[1]).toMatchObject({ dateKey: '2026-12-05', minutes: 120 });
   });
 
-  it('guarantees non-empty category percentages always sum strictly to 100%', () => {
-    // 1m, 1m, 1m -> 33.33% each; Largest Remainder gives 34 + 33 + 33 = 100
-    const equal = calculateExactPercentages(1, 1, 1);
-    expect(equal.productivityPct + equal.funPct + equal.wastePct).toBe(100);
+  it('guarantees non-empty category percentages always sum strictly to 100% across all 4 categories', () => {
+    const equal = calculateExactPercentages(1, 1, 1, 1);
+    expect(
+      equal.productivityPct + equal.necessaryPct + equal.funPct + equal.wastePct
+    ).toBe(100);
 
-    // Arbitrary uneven minutes
-    const uneven = calculateExactPercentages(137, 89, 41);
-    expect(uneven.productivityPct + uneven.funPct + uneven.wastePct).toBe(100);
+    const uneven = calculateExactPercentages(137, 89, 41, 463);
+    expect(
+      uneven.productivityPct + uneven.necessaryPct + uneven.funPct + uneven.wastePct
+    ).toBe(100);
 
-    // Zero minutes returns all zeros
-    expect(calculateExactPercentages(0, 0, 0)).toEqual({
+    expect(calculateExactPercentages(0, 0, 0, 0)).toEqual({
       productivityPct: 0,
+      necessaryPct: 0,
       funPct: 0,
       wastePct: 0,
     });
@@ -73,9 +75,15 @@ describe('timeBoundary utilities', () => {
     expect(summary.calculatedAt).toBe(123456);
   });
 
-  it('computes 4-bucket full 24h percentages summing to 100% and builds proportion strip', () => {
-    const full = calculateFull24hWindowPercentages(301, 121, 59, 959);
-    expect(full.productivityPct + full.funPct + full.wastePct + full.unloggedPct).toBe(100);
+  it('computes 5-bucket full 24h percentages summing to 100% and builds proportion strip', () => {
+    const full = calculateFull24hWindowPercentages(301, 121, 59, 479, 480);
+    expect(
+      full.productivityPct +
+        full.necessaryPct +
+        full.funPct +
+        full.wastePct +
+        full.unloggedPct
+    ).toBe(100);
 
     const now = new Date(2026, 11, 5, 10, 0, 0, 0).getTime();
     const strip = build24hProportionStrip(

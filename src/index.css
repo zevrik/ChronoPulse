@@ -4,6 +4,7 @@
 
 @theme {
   --color-cp-productivity: #10b981;
+  --color-cp-necessary: #0ea5e9;
   --color-cp-fun: #8b5cf6;
   --color-cp-waste: #f43f5e;
   --color-cp-gap: #64748b;
@@ -23,6 +24,7 @@
   --cp-text-subtle: #64748b;
 
   --cp-productivity: #10b981;
+  --cp-necessary: #0ea5e9;
   --cp-fun: #8b5cf6;
   --cp-waste: #f43f5e;
   --cp-gap: #64748b;

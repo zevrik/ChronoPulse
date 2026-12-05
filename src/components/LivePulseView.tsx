@@ -3,23 +3,25 @@ import { format, subHours } from 'date-fns';
 import { Clock } from 'lucide-react';
 import { motion } from 'motion/react';
 import { classifyActivityWithHybridAi } from '../ai/geminiEngine';
+import { chronoDb } from '../db/chronoDb';
 import {
   deleteTimelineEntry,
+  lookupActivityCache,
   saveActivityCache,
   updateEntryCategory,
   upsertTimelineEntry,
 } from '../db/chronoRepository';
 import {
   CATEGORY_META,
+  CATEGORY_ORDER,
   UNLOGGED_HEX,
   type ActivityCategory,
   type TimelineEntry,
 } from '../types/chrono';
+import { classifyByLocalHeuristics } from '../utils/quickClassifier';
 import { ActivityComposer, type GapPrefillRequest } from './ActivityComposer';
 import { Live24hAnalyticsPanel } from './Live24hAnalyticsPanel';
 import { RollingTimeline } from './RollingTimeline';
-
-const CATEGORY_ORDER: ActivityCategory[] = ['PRODUCTIVITY', 'FUN', 'WASTE'];
 
 interface LivePulseViewProps {
   entries: TimelineEntry[];
@@ -48,33 +50,102 @@ export function LivePulseView({
     manualCategory: ActivityCategory | 'AUTO';
   }) => {
     const effectiveNow = Date.now();
-    let category: ActivityCategory;
-    let aiReasoning: string;
 
-    if (input.manualCategory === 'AUTO') {
-      const classified = await classifyActivityWithHybridAi(input.title, {
-        apiKeys,
-        cloudModel,
-      });
-      category = classified.category;
-      aiReasoning = classified.aiReasoning;
-    } else {
-      category = input.manualCategory;
-      aiReasoning = 'Selected manually in composer';
+    if (input.manualCategory !== 'AUTO') {
+      const category = input.manualCategory;
+      const aiReasoning = 'Selected manually in composer';
       await saveActivityCache(input.title, category, aiReasoning, 'user');
+      await upsertTimelineEntry(
+        {
+          startTimestamp: input.startTimestamp,
+          endTimestamp: input.endTimestamp,
+          title: input.title,
+          category,
+          aiReasoning,
+        },
+        effectiveNow
+      );
+      onActivityMutated?.();
+      return;
     }
+
+    // Zero-latency path: check SHA-256 cache & confident local routine rules first (< 1ms)
+    const cached = await lookupActivityCache(input.title);
+    if (cached) {
+      await upsertTimelineEntry(
+        {
+          startTimestamp: input.startTimestamp,
+          endTimestamp: input.endTimestamp,
+          title: input.title,
+          category: cached.category,
+          aiReasoning: `${cached.aiReasoning} (SHA-256 cache)`,
+        },
+        effectiveNow
+      );
+      onActivityMutated?.();
+      return;
+    }
+
+    const fastRule = classifyByLocalHeuristics(input.title);
+    if (fastRule.confident) {
+      await saveActivityCache(input.title, fastRule.category, fastRule.aiReasoning, 'rule');
+      await upsertTimelineEntry(
+        {
+          startTimestamp: input.startTimestamp,
+          endTimestamp: input.endTimestamp,
+          title: input.title,
+          category: fastRule.category,
+          aiReasoning: fastRule.aiReasoning,
+        },
+        effectiveNow
+      );
+      onActivityMutated?.();
+      return;
+    }
+
+    // Optimistic Instant-Log: show entry immediately on timeline, refine asynchronously with Gemini
+    const entryId = globalThis.crypto.randomUUID();
+    const hasAi =
+      apiKeys.length > 0 ||
+      (typeof window !== 'undefined' &&
+        Boolean((window as unknown as { LanguageModel?: unknown }).LanguageModel));
 
     await upsertTimelineEntry(
       {
+        id: entryId,
         startTimestamp: input.startTimestamp,
         endTimestamp: input.endTimestamp,
         title: input.title,
-        category,
-        aiReasoning,
+        category: fastRule.category,
+        aiReasoning: hasAi ? 'Refining with Gemini AI...' : fastRule.aiReasoning,
       },
       effectiveNow
     );
     onActivityMutated?.();
+
+    if (hasAi) {
+      void classifyActivityWithHybridAi(input.title, {
+        apiKeys,
+        cloudModel,
+      }).then(async (refined) => {
+        const existing = await chronoDb.timelineEntries.get(entryId);
+        // Respect if user already overrode manually before AI returned
+        if (existing && existing.aiReasoning.includes('Refining with Gemini AI')) {
+          await upsertTimelineEntry(
+            {
+              id: entryId,
+              startTimestamp: existing.startTimestamp,
+              endTimestamp: existing.endTimestamp,
+              title: existing.title,
+              category: refined.category,
+              aiReasoning: refined.aiReasoning,
+            },
+            Date.now()
+          );
+          onActivityMutated?.();
+        }
+      });
+    }
   };
 
   const handleOverrideCategory = async (id: string, nextCategory: ActivityCategory) => {

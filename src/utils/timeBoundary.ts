@@ -17,9 +17,11 @@ export interface LiveWindowBreakdown {
   totalLoggedMinutes: number;
   unloggedMinutes: number;
   productivityMinutes: number;
+  necessaryMinutes: number;
   funMinutes: number;
   wasteMinutes: number;
   productivityPct: number;
+  necessaryPct: number;
   funPct: number;
   wastePct: number;
 }
@@ -68,81 +70,21 @@ export function splitIntervalByCalendarDay(
   return slices;
 }
 
-/**
- * Computes integer percentages using Largest Remainder Method (Hamilton)
- * so non-empty totals always sum strictly to 100%.
- */
-export function calculateExactPercentages(
-  productivityMinutes: number,
-  funMinutes: number,
-  wasteMinutes: number
-): { productivityPct: number; funPct: number; wastePct: number } {
-  const safeProd = Math.max(0, productivityMinutes);
-  const safeFun = Math.max(0, funMinutes);
-  const safeWaste = Math.max(0, wasteMinutes);
-  const total = safeProd + safeFun + safeWaste;
-
-  if (total === 0) {
-    return { productivityPct: 0, funPct: 0, wastePct: 0 };
-  }
-
-  const raw = [
-    { key: 'productivityPct' as const, exact: (safeProd / total) * 100 },
-    { key: 'funPct' as const, exact: (safeFun / total) * 100 },
-    { key: 'wastePct' as const, exact: (safeWaste / total) * 100 },
-  ];
-
-  const floors = raw.map((item) => ({
+function apportionLargestRemainder<K extends string>(
+  entries: Array<{ key: K; value: number }>
+): Record<K, number> {
+  const safe = entries.map((item) => ({
     key: item.key,
-    floor: Math.floor(item.exact),
-    remainder: item.exact - Math.floor(item.exact),
+    val: Math.max(0, item.value),
   }));
-
-  let remaining = 100 - floors.reduce((sum, item) => sum + item.floor, 0);
-
-  const sortedByRemainder = [...floors].sort((a, b) => b.remainder - a.remainder);
-  for (let i = 0; i < sortedByRemainder.length && remaining > 0; i += 1) {
-    sortedByRemainder[i].floor += 1;
-    remaining -= 1;
-  }
-
-  const result = {
-    productivityPct: 0,
-    funPct: 0,
-    wastePct: 0,
-  };
-
-  for (const item of floors) {
-    result[item.key] = item.floor;
-  }
-
-  return result;
-}
-
-/**
- * Computes exact integer percentages summing strictly to 100% across
- * all 4 buckets (Productivity, Fun, Waste, Unlogged) for the Full 24h Window toggle.
- */
-export function calculateFull24hWindowPercentages(
-  productivityMinutes: number,
-  funMinutes: number,
-  wasteMinutes: number,
-  unloggedMinutes: number
-): {
-  productivityPct: number;
-  funPct: number;
-  wastePct: number;
-  unloggedPct: number;
-} {
-  const safe = [
-    { key: 'productivityPct' as const, val: Math.max(0, productivityMinutes) },
-    { key: 'funPct' as const, val: Math.max(0, funMinutes) },
-    { key: 'wastePct' as const, val: Math.max(0, wasteMinutes) },
-    { key: 'unloggedPct' as const, val: Math.max(0, unloggedMinutes) },
-  ];
   const total = safe.reduce((sum, item) => sum + item.val, 0);
+
+  const out = {} as Record<K, number>;
   if (total === 0) {
-    return { productivityPct: 0, funPct: 0, wastePct: 0, unloggedPct: 100 };
+    for (const item of safe) {
+      out[item.key] = 0;
+    }
+    return out;
   }
 
   const floors = safe.map((item) => {
@@ -155,22 +97,82 @@ export function calculateFull24hWindowPercentages(
   });
 
   let remaining = 100 - floors.reduce((sum, item) => sum + item.floor, 0);
-  const byRemainder = [...floors].sort((a, b) => b.remainder - a.remainder);
-  for (let i = 0; i < byRemainder.length && remaining > 0; i += 1) {
-    byRemainder[i].floor += 1;
+  const sorted = [...floors].sort((a, b) => b.remainder - a.remainder);
+  for (let i = 0; i < sorted.length && remaining > 0; i += 1) {
+    sorted[i].floor += 1;
     remaining -= 1;
   }
 
-  const out = {
-    productivityPct: 0,
-    funPct: 0,
-    wastePct: 0,
-    unloggedPct: 0,
-  };
   for (const item of floors) {
     out[item.key] = item.floor;
   }
   return out;
+}
+
+/**
+ * Computes integer percentages using Largest Remainder Method (Hamilton)
+ * so non-empty totals always sum strictly to 100%.
+ */
+export function calculateExactPercentages(
+  productivityMinutes: number,
+  funMinutes: number,
+  wasteMinutes: number,
+  necessaryMinutes: number = 0
+): {
+  productivityPct: number;
+  necessaryPct: number;
+  funPct: number;
+  wastePct: number;
+} {
+  return apportionLargestRemainder([
+    { key: 'productivityPct' as const, value: productivityMinutes },
+    { key: 'necessaryPct' as const, value: necessaryMinutes },
+    { key: 'funPct' as const, value: funMinutes },
+    { key: 'wastePct' as const, value: wasteMinutes },
+  ]);
+}
+
+/**
+ * Computes exact integer percentages summing strictly to 100% across
+ * all 5 buckets (Productivity, Necessary, Fun, Waste, Unlogged) for Full 24h Window mode.
+ */
+export function calculateFull24hWindowPercentages(
+  productivityMinutes: number,
+  funMinutes: number,
+  wasteMinutes: number,
+  unloggedMinutes: number,
+  necessaryMinutes: number = 0
+): {
+  productivityPct: number;
+  necessaryPct: number;
+  funPct: number;
+  wastePct: number;
+  unloggedPct: number;
+} {
+  const total =
+    Math.max(0, productivityMinutes) +
+    Math.max(0, necessaryMinutes) +
+    Math.max(0, funMinutes) +
+    Math.max(0, wasteMinutes) +
+    Math.max(0, unloggedMinutes);
+
+  if (total === 0) {
+    return {
+      productivityPct: 0,
+      necessaryPct: 0,
+      funPct: 0,
+      wastePct: 0,
+      unloggedPct: 100,
+    };
+  }
+
+  return apportionLargestRemainder([
+    { key: 'productivityPct' as const, value: productivityMinutes },
+    { key: 'necessaryPct' as const, value: necessaryMinutes },
+    { key: 'funPct' as const, value: funMinutes },
+    { key: 'wastePct' as const, value: wasteMinutes },
+    { key: 'unloggedPct' as const, value: unloggedMinutes },
+  ]);
 }
 
 export interface StripSegment {
@@ -251,27 +253,33 @@ export function build24hProportionStrip(
 
 export function buildDailySummaryFromCategoryMinutes(
   dateKey: string,
-  totals: Record<ActivityCategory, number>,
+  totals: Partial<Record<ActivityCategory, number>>,
   calculatedAt: number = Date.now()
 ): DailySummary {
-  const productivityMinutes = Math.max(0, Math.round(totals.PRODUCTIVITY));
-  const funMinutes = Math.max(0, Math.round(totals.FUN));
-  const wasteMinutes = Math.max(0, Math.round(totals.WASTE));
-  const totalLoggedMinutes = productivityMinutes + funMinutes + wasteMinutes;
+  const productivityMinutes = Math.max(0, Math.round(totals.PRODUCTIVITY ?? 0));
+  const necessaryMinutes = Math.max(0, Math.round(totals.NECESSARY ?? 0));
+  const funMinutes = Math.max(0, Math.round(totals.FUN ?? 0));
+  const wasteMinutes = Math.max(0, Math.round(totals.WASTE ?? 0));
+  const totalLoggedMinutes =
+    productivityMinutes + necessaryMinutes + funMinutes + wasteMinutes;
 
-  const { productivityPct, funPct, wastePct } = calculateExactPercentages(
-    productivityMinutes,
-    funMinutes,
-    wasteMinutes
-  );
+  const { productivityPct, necessaryPct, funPct, wastePct } =
+    calculateExactPercentages(
+      productivityMinutes,
+      funMinutes,
+      wasteMinutes,
+      necessaryMinutes
+    );
 
   return {
     dateKey,
     totalLoggedMinutes,
     productivityMinutes,
+    necessaryMinutes,
     funMinutes,
     wasteMinutes,
     productivityPct,
+    necessaryPct,
     funPct,
     wastePct,
     calculatedAt,
@@ -291,6 +299,7 @@ export function computeLive24hTotals(
 
   const totals: Record<ActivityCategory, number> = {
     PRODUCTIVITY: 0,
+    NECESSARY: 0,
     FUN: 0,
     WASTE: 0,
   };
@@ -306,14 +315,16 @@ export function computeLive24hTotals(
 
   const totalLoggedMinutes = Math.min(
     1440,
-    totals.PRODUCTIVITY + totals.FUN + totals.WASTE
+    totals.PRODUCTIVITY + totals.NECESSARY + totals.FUN + totals.WASTE
   );
   const unloggedMinutes = Math.max(0, 1440 - totalLoggedMinutes);
-  const { productivityPct, funPct, wastePct } = calculateExactPercentages(
-    totals.PRODUCTIVITY,
-    totals.FUN,
-    totals.WASTE
-  );
+  const { productivityPct, necessaryPct, funPct, wastePct } =
+    calculateExactPercentages(
+      totals.PRODUCTIVITY,
+      totals.FUN,
+      totals.WASTE,
+      totals.NECESSARY
+    );
 
   return {
     windowStartMs,
@@ -321,9 +332,11 @@ export function computeLive24hTotals(
     totalLoggedMinutes,
     unloggedMinutes,
     productivityMinutes: totals.PRODUCTIVITY,
+    necessaryMinutes: totals.NECESSARY,
     funMinutes: totals.FUN,
     wasteMinutes: totals.WASTE,
     productivityPct,
+    necessaryPct,
     funPct,
     wastePct,
   };

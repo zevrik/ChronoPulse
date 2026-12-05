@@ -9,7 +9,12 @@ import type {
   TimelineEntry,
 } from '../types/chrono';
 
-const VALID_CATEGORIES = new Set<ActivityCategory>(['PRODUCTIVITY', 'FUN', 'WASTE']);
+const VALID_CATEGORIES = new Set<ActivityCategory>([
+  'PRODUCTIVITY',
+  'NECESSARY',
+  'FUN',
+  'WASTE',
+]);
 
 export async function buildBackupJson(
   db: ChronoPulseDatabase = chronoDb
@@ -42,9 +47,11 @@ export async function buildDailySummariesCsv(
     'dateKey',
     'totalLoggedMinutes',
     'productivityMinutes',
+    'necessaryMinutes',
     'funMinutes',
     'wasteMinutes',
     'productivityPct',
+    'necessaryPct',
     'funPct',
     'wastePct',
     'calculatedAt',
@@ -55,9 +62,11 @@ export async function buildDailySummariesCsv(
       row.dateKey,
       row.totalLoggedMinutes,
       row.productivityMinutes,
+      row.necessaryMinutes ?? 0,
       row.funMinutes,
       row.wasteMinutes,
       row.productivityPct,
+      row.necessaryPct ?? 0,
       row.funPct,
       row.wastePct,
       row.calculatedAt,
@@ -84,21 +93,37 @@ function isValidTimelineEntry(item: unknown): item is TimelineEntry {
   );
 }
 
-function isValidDailySummary(item: unknown): item is DailySummary {
-  if (!item || typeof item !== 'object') return false;
+function normalizeDailySummary(item: unknown): DailySummary | null {
+  if (!item || typeof item !== 'object') return null;
   const s = item as Record<string, unknown>;
-  return (
-    typeof s.dateKey === 'string' &&
-    /^\d{4}-\d{2}-\d{2}$/.test(s.dateKey) &&
-    typeof s.totalLoggedMinutes === 'number' &&
-    typeof s.productivityMinutes === 'number' &&
-    typeof s.funMinutes === 'number' &&
-    typeof s.wasteMinutes === 'number' &&
-    typeof s.productivityPct === 'number' &&
-    typeof s.funPct === 'number' &&
-    typeof s.wastePct === 'number' &&
-    typeof s.calculatedAt === 'number'
-  );
+  if (
+    typeof s.dateKey !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(s.dateKey) ||
+    typeof s.totalLoggedMinutes !== 'number' ||
+    typeof s.productivityMinutes !== 'number' ||
+    typeof s.funMinutes !== 'number' ||
+    typeof s.wasteMinutes !== 'number' ||
+    typeof s.productivityPct !== 'number' ||
+    typeof s.funPct !== 'number' ||
+    typeof s.wastePct !== 'number' ||
+    typeof s.calculatedAt !== 'number'
+  ) {
+    return null;
+  }
+
+  return {
+    dateKey: s.dateKey,
+    totalLoggedMinutes: s.totalLoggedMinutes,
+    productivityMinutes: s.productivityMinutes,
+    necessaryMinutes: typeof s.necessaryMinutes === 'number' ? s.necessaryMinutes : 0,
+    funMinutes: s.funMinutes,
+    wasteMinutes: s.wasteMinutes,
+    productivityPct: s.productivityPct,
+    necessaryPct: typeof s.necessaryPct === 'number' ? s.necessaryPct : 0,
+    funPct: s.funPct,
+    wastePct: s.wastePct,
+    calculatedAt: s.calculatedAt,
+  };
 }
 
 function isValidCacheRecord(item: unknown): item is ActivityCacheRecord {
@@ -147,7 +172,9 @@ export async function restoreBackupJson(
   }
 
   const validEntries = payload.timelineEntries.filter(isValidTimelineEntry);
-  const validSummaries = payload.dailySummaries.filter(isValidDailySummary);
+  const validSummaries = payload.dailySummaries
+    .map(normalizeDailySummary)
+    .filter((s): s is DailySummary => s !== null);
   const validCache = payload.activityCache.filter(isValidCacheRecord);
 
   if (validEntries.length !== payload.timelineEntries.length) {

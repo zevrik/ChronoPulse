@@ -4,6 +4,7 @@ import { Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
   CATEGORY_META,
+  CATEGORY_ORDER,
   UNLOGGED_HEX,
   type ActivityCategory,
   type TimelineEntry,
@@ -18,7 +19,6 @@ import { AnimatedNumber } from './AnimatedNumber';
 type RingScope = 'logged' | 'full24h';
 type BucketKey = ActivityCategory | 'UNLOGGED';
 
-const CATEGORY_ORDER: ActivityCategory[] = ['PRODUCTIVITY', 'FUN', 'WASTE'];
 const RING_CIRCUMFERENCE = 2 * Math.PI * 46; // 289.0265
 
 interface Live24hAnalyticsPanelProps {
@@ -43,10 +43,32 @@ export function Live24hAnalyticsPanel({ entries, nowMs }: Live24hAnalyticsPanelP
     breakdown.productivityMinutes,
     breakdown.funMinutes,
     breakdown.wasteMinutes,
-    breakdown.unloggedMinutes
+    breakdown.unloggedMinutes,
+    breakdown.necessaryMinutes
   );
 
   const strip = build24hProportionStrip(entries, nowMs);
+
+  const minutesByCat: Record<ActivityCategory, number> = {
+    PRODUCTIVITY: breakdown.productivityMinutes,
+    NECESSARY: breakdown.necessaryMinutes,
+    FUN: breakdown.funMinutes,
+    WASTE: breakdown.wasteMinutes,
+  };
+
+  const loggedPctByCat: Record<ActivityCategory, number> = {
+    PRODUCTIVITY: breakdown.productivityPct,
+    NECESSARY: breakdown.necessaryPct,
+    FUN: breakdown.funPct,
+    WASTE: breakdown.wastePct,
+  };
+
+  const fullPctByCat: Record<ActivityCategory, number> = {
+    PRODUCTIVITY: full24hPct.productivityPct,
+    NECESSARY: full24hPct.necessaryPct,
+    FUN: full24hPct.funPct,
+    WASTE: full24hPct.wastePct,
+  };
 
   const buckets: Array<{
     key: BucketKey;
@@ -60,41 +82,17 @@ export function Live24hAnalyticsPanel({ entries, nowMs }: Live24hAnalyticsPanelP
           key: cat,
           label: CATEGORY_META[cat].label,
           hex: CATEGORY_META[cat].hex,
-          minutes:
-            cat === 'PRODUCTIVITY'
-              ? breakdown.productivityMinutes
-              : cat === 'FUN'
-                ? breakdown.funMinutes
-                : breakdown.wasteMinutes,
-          pct:
-            cat === 'PRODUCTIVITY'
-              ? breakdown.productivityPct
-              : cat === 'FUN'
-                ? breakdown.funPct
-                : breakdown.wastePct,
+          minutes: minutesByCat[cat],
+          pct: loggedPctByCat[cat],
         }))
       : [
-          {
-            key: 'PRODUCTIVITY',
-            label: CATEGORY_META.PRODUCTIVITY.label,
-            hex: CATEGORY_META.PRODUCTIVITY.hex,
-            minutes: breakdown.productivityMinutes,
-            pct: full24hPct.productivityPct,
-          },
-          {
-            key: 'FUN',
-            label: CATEGORY_META.FUN.label,
-            hex: CATEGORY_META.FUN.hex,
-            minutes: breakdown.funMinutes,
-            pct: full24hPct.funPct,
-          },
-          {
-            key: 'WASTE',
-            label: CATEGORY_META.WASTE.label,
-            hex: CATEGORY_META.WASTE.hex,
-            minutes: breakdown.wasteMinutes,
-            pct: full24hPct.wastePct,
-          },
+          ...CATEGORY_ORDER.map((cat) => ({
+            key: cat,
+            label: CATEGORY_META[cat].label,
+            hex: CATEGORY_META[cat].hex,
+            minutes: minutesByCat[cat],
+            pct: fullPctByCat[cat],
+          })),
           {
             key: 'UNLOGGED',
             label: 'Unlogged / Gap',

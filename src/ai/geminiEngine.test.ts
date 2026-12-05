@@ -21,7 +21,7 @@ vi.mock('@google/genai', () => ({
   },
 }));
 
-describe('geminiEngine hybrid routing', () => {
+describe('geminiEngine hybrid routing & low-latency prompting', () => {
   let db: ChronoPulseDatabase;
 
   beforeEach(async () => {
@@ -30,16 +30,35 @@ describe('geminiEngine hybrid routing', () => {
     await db.open();
   });
 
-  it('resolves repeated phrases from SHA-256 activityCache in <1ms with zero AI calls', async () => {
+  it('classifies daily necessities (sleeping, toothbrush, fresh up) in <1ms with zero AI calls', async () => {
+    const sleep = await classifyActivityWithHybridAi('Sleeping overnight', {
+      apiKeys: ['key-1'],
+      db,
+      skipNano: true,
+    });
+    const brush = await classifyActivityWithHybridAi('Toothbrush and fresh up', {
+      apiKeys: ['key-1'],
+      db,
+      skipNano: true,
+    });
+
+    expect(sleep.category).toBe('NECESSARY');
+    expect(sleep.engine).toBe('rule');
+    expect(brush.category).toBe('NECESSARY');
+    expect(brush.engine).toBe('rule');
+    expect(mockGenerateContent).not.toHaveBeenCalled();
+  });
+
+  it('uses compact prompt + thinkingBudget:0 for ambiguous tasks and caches via SHA-256', async () => {
     mockGenerateContent.mockResolvedValueOnce({
       text: JSON.stringify({
         classifications: [
-          { id: 'single', category: 'PRODUCTIVITY', reasoning: 'Engineering session' },
+          { id: 'single', c: 'P', r: 'System architecture' },
         ],
       }),
     });
 
-    const first = await classifyActivityWithHybridAi('Build API endpoints', {
+    const first = await classifyActivityWithHybridAi('Drafting quarterly roadmap', {
       apiKeys: ['key-1'],
       db,
       skipNano: true,
@@ -48,7 +67,11 @@ describe('geminiEngine hybrid routing', () => {
     expect(first.category).toBe('PRODUCTIVITY');
     expect(mockGenerateContent).toHaveBeenCalledTimes(1);
 
-    const second = await classifyActivityWithHybridAi('  build   api endpoints ', {
+    const callArg = mockGenerateContent.mock.calls[0]?.[0];
+    expect(callArg.config.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    expect(callArg.config.temperature).toBe(0);
+
+    const second = await classifyActivityWithHybridAi('  drafting   quarterly roadmap ', {
       apiKeys: ['key-1'],
       db,
       skipNano: true,
@@ -58,22 +81,22 @@ describe('geminiEngine hybrid routing', () => {
     expect(mockGenerateContent).toHaveBeenCalledTimes(1);
   });
 
-  it('rotates to the next BYOK key on 429 RESOURCE_EXHAUSTED and batches midnight items', async () => {
+  it('rotates to the next BYOK key on 429 RESOURCE_EXHAUSTED and batches ambiguous items', async () => {
     mockGenerateContent
       .mockRejectedValueOnce(new Error('429 RESOURCE_EXHAUSTED'))
       .mockResolvedValueOnce({
         text: JSON.stringify({
           classifications: [
-            { id: '1', category: 'FUN', reasoning: 'Leisure movie' },
-            { id: '2', category: 'WASTE', reasoning: 'Feed scrolling' },
+            { id: '1', c: 'F', r: 'Evening hangouts' },
+            { id: '2', c: 'N', r: 'Morning routine' },
           ],
         }),
       });
 
     const batch = await classifyEntriesBatchWithHybridAi(
       [
-        { id: '1', title: 'Watch sci-fi movie' },
-        { id: '2', title: 'Scroll endless reels' },
+        { id: '1', title: 'Stargazing on rooftop' },
+        { id: '2', title: 'Packing suitcase for flight' },
       ],
       {
         apiKeys: ['key-exhausted', 'key-healthy'],
@@ -86,7 +109,7 @@ describe('geminiEngine hybrid routing', () => {
     expect(mockGenerateContent).toHaveBeenCalledTimes(2);
     expect(batch.get('1')?.category).toBe('FUN');
     expect(batch.get('1')?.engine).toBe('cloud');
-    expect(batch.get('2')?.category).toBe('WASTE');
+    expect(batch.get('2')?.category).toBe('NECESSARY');
     expect(batch.get('2')?.engine).toBe('cloud');
   });
 

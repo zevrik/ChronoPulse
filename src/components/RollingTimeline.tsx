@@ -4,6 +4,7 @@ import { Layers, MoonStar, PlusCircle, Trash2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   CATEGORY_META,
+  CATEGORY_ORDER,
   type ActivityCategory,
   type TimelineEntry,
 } from '../types/chrono';
@@ -16,8 +17,6 @@ interface RollingTimelineProps {
   onOverrideCategory: (id: string, nextCategory: ActivityCategory) => Promise<void>;
   onDeleteEntry: (id: string) => Promise<void>;
 }
-
-const CATEGORIES: ActivityCategory[] = ['PRODUCTIVITY', 'FUN', 'WASTE'];
 
 function formatDurationShort(minutes: number): string {
   const hrs = Math.floor(minutes / 60);
@@ -170,6 +169,11 @@ export function RollingTimeline({
 
                   {/* Category Override Pill & Delete */}
                   <div className="flex items-center gap-1.5">
+                    {entry.aiReasoning.includes('Refining with Gemini AI') && (
+                      <span className="cp-ai-shimmer rounded-full border border-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                        Refining...
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -204,7 +208,7 @@ export function RollingTimeline({
                       Override &amp; teach local cache:
                     </span>
                     <div className="flex items-center gap-1.5">
-                      {CATEGORIES.map((cat) => {
+                      {CATEGORY_ORDER.map((cat) => {
                         const catMeta = CATEGORY_META[cat];
                         const active = entry.category === cat;
                         return (

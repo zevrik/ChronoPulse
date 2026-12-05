@@ -45,12 +45,14 @@ export function PastDaysArchiveView({
 
   const aggregateStats = useMemo(() => {
     const prodMins = visibleSummaries.reduce((s, d) => s + d.productivityMinutes, 0);
+    const necMins = visibleSummaries.reduce((s, d) => s + (d.necessaryMinutes ?? 0), 0);
     const funMins = visibleSummaries.reduce((s, d) => s + d.funMinutes, 0);
     const wasteMins = visibleSummaries.reduce((s, d) => s + d.wasteMinutes, 0);
-    const totalMins = prodMins + funMins + wasteMins;
-    const pct = calculateExactPercentages(prodMins, funMins, wasteMins);
+    const totalMins = prodMins + necMins + funMins + wasteMins;
+    const pct = calculateExactPercentages(prodMins, funMins, wasteMins, necMins);
     return {
       prodMins,
+      necMins,
       funMins,
       wasteMins,
       totalMins,
@@ -67,11 +69,9 @@ export function PastDaysArchiveView({
           date: day.dateKey.slice(5), // MM-DD
           fullDate: day.dateKey,
           Productivity: day.productivityPct,
+          Necessary: day.necessaryPct ?? 0,
           Fun: day.funPct,
           Waste: day.wastePct,
-          prodTime: formatDuration(day.productivityMinutes),
-          funTime: formatDuration(day.funMinutes),
-          wasteTime: formatDuration(day.wasteMinutes),
         })),
     [visibleSummaries]
   );
@@ -140,7 +140,7 @@ export function PastDaysArchiveView({
 
       {/* Aggregate KPI Cards */}
       {visibleSummaries.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-4">
             <p className="text-xs text-[var(--cp-text-muted)]">Total Tracked ({range.toUpperCase()})</p>
             <p className="mt-1 font-mono text-xl font-bold text-[var(--cp-text)]">
@@ -152,12 +152,22 @@ export function PastDaysArchiveView({
           </div>
 
           <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4">
-            <p className="text-xs text-[var(--cp-text-muted)]">Productivity &amp; Creativity</p>
+            <p className="text-xs text-[var(--cp-text-muted)]">Productivity</p>
             <p className="mt-1 font-mono text-xl font-bold text-emerald-400">
               {aggregateStats.productivityPct}%
             </p>
             <p className="font-mono text-[11px] text-[var(--cp-text-subtle)]">
               {formatDuration(aggregateStats.prodMins)} invested
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-sky-500/25 bg-sky-500/5 p-4">
+            <p className="text-xs text-[var(--cp-text-muted)]">Daily Necessities</p>
+            <p className="mt-1 font-mono text-xl font-bold text-sky-400">
+              {aggregateStats.necessaryPct}%
+            </p>
+            <p className="font-mono text-[11px] text-[var(--cp-text-subtle)]">
+              {formatDuration(aggregateStats.necMins)} essential
             </p>
           </div>
 
@@ -232,18 +242,9 @@ export function PastDaysArchiveView({
                   }}
                   formatter={(value, name) => [`${value ?? 0}%`, String(name)]}
                 />
-                <Bar
-                  dataKey="Productivity"
-                  stackId="day"
-                  fill={CATEGORY_META.PRODUCTIVITY.hex}
-                  radius={[0, 0, 0, 0]}
-                />
-                <Bar
-                  dataKey="Fun"
-                  stackId="day"
-                  fill={CATEGORY_META.FUN.hex}
-                  radius={[0, 0, 0, 0]}
-                />
+                <Bar dataKey="Productivity" stackId="day" fill={CATEGORY_META.PRODUCTIVITY.hex} />
+                <Bar dataKey="Necessary" stackId="day" fill={CATEGORY_META.NECESSARY.hex} />
+                <Bar dataKey="Fun" stackId="day" fill={CATEGORY_META.FUN.hex} />
                 <Bar
                   dataKey="Waste"
                   stackId="day"
@@ -299,64 +300,80 @@ export function PastDaysArchiveView({
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
-            {visibleSummaries.map((day) => (
-              <article
-                key={day.dateKey}
-                className="space-y-3 rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/50 p-4"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-sm font-semibold text-[var(--cp-text)]">
-                    {day.dateKey}
-                  </span>
-                  <span className="text-xs text-[var(--cp-text-muted)]">
-                    {formatDuration(day.totalLoggedMinutes)} logged
-                  </span>
-                </div>
+            {visibleSummaries.map((day) => {
+              const necPct = day.necessaryPct ?? 0;
+              const necMins = day.necessaryMinutes ?? 0;
+              return (
+                <article
+                  key={day.dateKey}
+                  className="space-y-3 rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/50 p-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-sm font-semibold text-[var(--cp-text)]">
+                      {day.dateKey}
+                    </span>
+                    <span className="text-xs text-[var(--cp-text-muted)]">
+                      {formatDuration(day.totalLoggedMinutes)} logged
+                    </span>
+                  </div>
 
-                {/* 100% Stacked Bar */}
-                <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--cp-border)]">
-                  <div
-                    style={{
-                      width: `${day.productivityPct}%`,
-                      backgroundColor: CATEGORY_META.PRODUCTIVITY.hex,
-                    }}
-                  />
-                  <div
-                    style={{
-                      width: `${day.funPct}%`,
-                      backgroundColor: CATEGORY_META.FUN.hex,
-                    }}
-                  />
-                  <div
-                    style={{
-                      width: `${day.wastePct}%`,
-                      backgroundColor: CATEGORY_META.WASTE.hex,
-                    }}
-                  />
-                </div>
+                  {/* 100% Stacked Bar */}
+                  <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--cp-border)]">
+                    <div
+                      style={{
+                        width: `${day.productivityPct}%`,
+                        backgroundColor: CATEGORY_META.PRODUCTIVITY.hex,
+                      }}
+                    />
+                    <div
+                      style={{
+                        width: `${necPct}%`,
+                        backgroundColor: CATEGORY_META.NECESSARY.hex,
+                      }}
+                    />
+                    <div
+                      style={{
+                        width: `${day.funPct}%`,
+                        backgroundColor: CATEGORY_META.FUN.hex,
+                      }}
+                    />
+                    <div
+                      style={{
+                        width: `${day.wastePct}%`,
+                        backgroundColor: CATEGORY_META.WASTE.hex,
+                      }}
+                    />
+                  </div>
 
-                <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div>
-                    <p className="text-[var(--cp-text-muted)]">Productivity</p>
-                    <p className="font-mono font-semibold text-emerald-400">
-                      {day.productivityPct}% ({formatDuration(day.productivityMinutes)})
-                    </p>
+                  <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                    <div>
+                      <p className="text-[var(--cp-text-muted)]">Productivity</p>
+                      <p className="font-mono font-semibold text-emerald-400">
+                        {day.productivityPct}% ({formatDuration(day.productivityMinutes)})
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[var(--cp-text-muted)]">Necessary</p>
+                      <p className="font-mono font-semibold text-sky-400">
+                        {necPct}% ({formatDuration(necMins)})
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[var(--cp-text-muted)]">Fun</p>
+                      <p className="font-mono font-semibold text-violet-400">
+                        {day.funPct}% ({formatDuration(day.funMinutes)})
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[var(--cp-text-muted)]">Waste</p>
+                      <p className="font-mono font-semibold text-rose-400">
+                        {day.wastePct}% ({formatDuration(day.wasteMinutes)})
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-[var(--cp-text-muted)]">Fun</p>
-                    <p className="font-mono font-semibold text-violet-400">
-                      {day.funPct}% ({formatDuration(day.funMinutes)})
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[var(--cp-text-muted)]">Waste</p>
-                    <p className="font-mono font-semibold text-rose-400">
-                      {day.wastePct}% ({formatDuration(day.wasteMinutes)})
-                    </p>
-                  </div>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

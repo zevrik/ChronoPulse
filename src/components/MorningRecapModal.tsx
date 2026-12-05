@@ -20,6 +20,9 @@ export function MorningRecapModal({
   onClose,
   onViewArchive,
 }: MorningRecapModalProps) {
+  const necPct = summary?.necessaryPct ?? 0;
+  const necMins = summary?.necessaryMinutes ?? 0;
+
   return (
     <AnimatePresence>
       {summary && (
@@ -37,9 +40,9 @@ export function MorningRecapModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 10 }}
             transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-            className="w-full max-w-lg overflow-hidden rounded-3xl border border-[var(--cp-border)] bg-[var(--cp-surface)] shadow-2xl"
+            className="w-full max-w-xl overflow-hidden rounded-3xl border border-[var(--cp-border)] bg-[var(--cp-surface)] shadow-2xl"
           >
-            <div className="relative border-b border-[var(--cp-border)] bg-gradient-to-br from-emerald-500/10 via-violet-500/5 to-transparent p-6">
+            <div className="relative border-b border-[var(--cp-border)] bg-gradient-to-br from-emerald-500/10 via-sky-500/5 to-transparent p-6">
               <button
                 type="button"
                 onClick={onClose}
@@ -83,21 +86,27 @@ export function MorningRecapModal({
                   />
                   <motion.div
                     initial={{ width: 0 }}
+                    animate={{ width: `${necPct}%` }}
+                    transition={{ duration: 0.6, delay: 0.05 }}
+                    style={{ backgroundColor: CATEGORY_META.NECESSARY.hex }}
+                  />
+                  <motion.div
+                    initial={{ width: 0 }}
                     animate={{ width: `${summary.funPct}%` }}
-                    transition={{ duration: 0.6, delay: 0.08 }}
+                    transition={{ duration: 0.6, delay: 0.1 }}
                     style={{ backgroundColor: CATEGORY_META.FUN.hex }}
                   />
                   <motion.div
                     initial={{ width: 0 }}
                     animate={{ width: `${summary.wastePct}%` }}
-                    transition={{ duration: 0.6, delay: 0.16 }}
+                    transition={{ duration: 0.6, delay: 0.15 }}
                     style={{ backgroundColor: CATEGORY_META.WASTE.hex }}
                   />
                 </div>
               </div>
 
-              {/* Three Category Cards */}
-              <div className="grid grid-cols-3 gap-3">
+              {/* Four Category Cards */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-3.5">
                   <p className="text-[11px] font-medium text-[var(--cp-text-muted)]">
                     Productivity
@@ -107,6 +116,18 @@ export function MorningRecapModal({
                   </p>
                   <p className="font-mono text-xs text-[var(--cp-text-subtle)]">
                     {formatDuration(summary.productivityMinutes)}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-sky-500/25 bg-sky-500/5 p-3.5">
+                  <p className="text-[11px] font-medium text-[var(--cp-text-muted)]">
+                    Necessary
+                  </p>
+                  <p className="mt-1 font-mono text-xl font-bold text-sky-400">
+                    <AnimatedNumber value={necPct} suffix="%" />
+                  </p>
+                  <p className="font-mono text-xs text-[var(--cp-text-subtle)]">
+                    {formatDuration(necMins)}
                   </p>
                 </div>
 

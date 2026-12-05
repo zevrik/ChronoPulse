@@ -7,6 +7,47 @@ interface ClassificationResult {
   fromCache: boolean;
 }
 
+const NECESSARY_KEYWORDS = [
+  'sleep',
+  'sleeping',
+  'slept',
+  'nap',
+  'bedtime',
+  'toothbrush',
+  'brush teeth',
+  'brushing',
+  'fresh',
+  'freshen',
+  'shower',
+  'bath',
+  'bathing',
+  'washroom',
+  'toilet',
+  'hygiene',
+  'skincare',
+  'shave',
+  'groom',
+  'breakfast',
+  'lunch',
+  'dinner',
+  'eat',
+  'eating',
+  'meal',
+  'cook',
+  'tea',
+  'coffee',
+  'commute',
+  'grocer',
+  'laundry',
+  'dishes',
+  'clean',
+  'chore',
+  'errand',
+  'medicine',
+  'doctor',
+  'get ready',
+];
+
 const PRODUCTIVITY_KEYWORDS = [
   'code',
   'coding',
@@ -63,59 +104,67 @@ const FUN_KEYWORDS = [
   'gaming',
   'music',
   'spotify',
-  'dinner',
-  'lunch',
-  'coffee',
   'walk',
   'friend',
   'family',
   'party',
   'chill',
   'relax',
-  'nap',
   'hobby',
   'podcast',
   'youtube',
   'watch',
-  'cook',
 ];
 
 export function classifyByLocalHeuristics(title: string): {
   category: ActivityCategory;
   aiReasoning: string;
+  confident: boolean;
 } {
   const lower = title.trim().toLowerCase();
 
   if (WASTE_KEYWORDS.some((kw) => lower.includes(kw))) {
     return {
       category: 'WASTE',
-      aiReasoning: 'Local rule match: passive feed / distraction pattern',
+      aiReasoning: 'Instant rule: passive feed / distraction',
+      confident: true,
+    };
+  }
+
+  if (NECESSARY_KEYWORDS.some((kw) => lower.includes(kw))) {
+    return {
+      category: 'NECESSARY',
+      aiReasoning: 'Instant rule: daily life necessity',
+      confident: true,
     };
   }
 
   if (PRODUCTIVITY_KEYWORDS.some((kw) => lower.includes(kw))) {
     return {
       category: 'PRODUCTIVITY',
-      aiReasoning: 'Local rule match: focused creation, learning, or execution',
+      aiReasoning: 'Instant rule: focused work or learning',
+      confident: true,
     };
   }
 
   if (FUN_KEYWORDS.some((kw) => lower.includes(kw))) {
     return {
       category: 'FUN',
-      aiReasoning: 'Local rule match: intentional leisure, rest, or recreation',
+      aiReasoning: 'Instant rule: intentional leisure',
+      confident: true,
     };
   }
 
   return {
     category: 'PRODUCTIVITY',
-    aiReasoning: 'Default local classification (click pill anytime to override)',
+    aiReasoning: 'Default local classification',
+    confident: false,
   };
 }
 
 /**
  * Checks SHA-256 activityCache in IndexedDB first (< 1ms),
- * then falls back to deterministic local rules (upgraded with Gemini in Phase 4).
+ * then falls back to deterministic local rules.
  */
 export async function classifyActivityFast(title: string): Promise<ClassificationResult> {
   const cached = await lookupActivityCache(title);
@@ -130,7 +179,8 @@ export async function classifyActivityFast(title: string): Promise<Classificatio
   const ruleResult = classifyByLocalHeuristics(title);
   await saveActivityCache(title, ruleResult.category, ruleResult.aiReasoning, 'rule');
   return {
-    ...ruleResult,
+    category: ruleResult.category,
+    aiReasoning: ruleResult.aiReasoning,
     fromCache: false,
   };
 }

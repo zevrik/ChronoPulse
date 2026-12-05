@@ -112,7 +112,7 @@ export async function recomputeSummariesForDateKeys(
 
   const perDayTotals = new Map<string, Record<ActivityCategory, number>>();
   for (const key of pastDateKeys) {
-    perDayTotals.set(key, { PRODUCTIVITY: 0, FUN: 0, WASTE: 0 });
+    perDayTotals.set(key, { PRODUCTIVITY: 0, NECESSARY: 0, FUN: 0, WASTE: 0 });
   }
 
   for (const entry of allEntries) {

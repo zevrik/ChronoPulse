@@ -1,4 +1,4 @@
-export type ActivityCategory = 'PRODUCTIVITY' | 'FUN' | 'WASTE';
+export type ActivityCategory = 'PRODUCTIVITY' | 'NECESSARY' | 'FUN' | 'WASTE';
 
 export type ActiveTab = 'live' | 'archive';
 
@@ -22,6 +22,13 @@ export const CATEGORY_META: Record<ActivityCategory, CategoryMeta> = {
     hex: '#10B981',
     description: 'Deep work, building, studying, creative flow',
   },
+  NECESSARY: {
+    id: 'NECESSARY',
+    label: 'Daily Necessities',
+    shortLabel: 'Necessary',
+    hex: '#0EA5E9',
+    description: 'Sleeping, toothbrush, fresh up, meals, daily essentials',
+  },
   FUN: {
     id: 'FUN',
     label: 'Fun & Leisure',
@@ -37,6 +44,13 @@ export const CATEGORY_META: Record<ActivityCategory, CategoryMeta> = {
     description: 'Mindless scrolling, distraction, drift',
   },
 };
+
+export const CATEGORY_ORDER: ActivityCategory[] = [
+  'PRODUCTIVITY',
+  'NECESSARY',
+  'FUN',
+  'WASTE',
+];
 
 export const UNLOGGED_HEX = '#64748B';
 
@@ -55,9 +69,11 @@ export interface DailySummary {
   dateKey: string;
   totalLoggedMinutes: number;
   productivityMinutes: number;
+  necessaryMinutes: number;
   funMinutes: number;
   wasteMinutes: number;
   productivityPct: number;
+  necessaryPct: number;
   funPct: number;
   wastePct: number;
   calculatedAt: number;
