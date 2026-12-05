@@ -1,13 +1,23 @@
+import { useState } from 'react';
 import { format, subHours } from 'date-fns';
-import { Clock, Layers, MoonStar, Plus, Sparkles } from 'lucide-react';
+import { Clock, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
+import {
+  deleteTimelineEntry,
+  saveActivityCache,
+  updateEntryCategory,
+  upsertTimelineEntry,
+} from '../db/chronoRepository';
 import {
   CATEGORY_META,
   UNLOGGED_HEX,
   type ActivityCategory,
   type TimelineEntry,
 } from '../types/chrono';
+import { classifyActivityFast } from '../utils/quickClassifier';
 import { computeLive24hTotals } from '../utils/timeBoundary';
+import { ActivityComposer, type GapPrefillRequest } from './ActivityComposer';
+import { RollingTimeline } from './RollingTimeline';
 
 const CATEGORY_ORDER: ActivityCategory[] = ['PRODUCTIVITY', 'FUN', 'WASTE'];
 const RING_CIRCUMFERENCE = 2 * Math.PI * 46; // 289.0265
@@ -15,6 +25,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 46; // 289.0265
 interface LivePulseViewProps {
   entries: TimelineEntry[];
   nowMs: number;
+  onActivityMutated?: () => void;
 }
 
 function formatDurationShort(minutes: number): string {
@@ -25,7 +36,9 @@ function formatDurationShort(minutes: number): string {
   return `${hrs}h ${mins}m`;
 }
 
-export function LivePulseView({ entries, nowMs }: LivePulseViewProps) {
+export function LivePulseView({ entries, nowMs, onActivityMutated }: LivePulseViewProps) {
+  const [prefillRange, setPrefillRange] = useState<GapPrefillRequest | null>(null);
+
   const now = new Date(nowMs);
   const windowStart = subHours(now, 24);
   const breakdown = computeLive24hTotals(entries, nowMs);
@@ -55,6 +68,57 @@ export function LivePulseView({ entries, nowMs }: LivePulseViewProps) {
     runningOffset += length;
     return segment;
   });
+
+  const handleSubmitEntry = async (input: {
+    startTimestamp: number;
+    endTimestamp: number;
+    title: string;
+    manualCategory: ActivityCategory | 'AUTO';
+  }) => {
+    const effectiveNow = Date.now();
+    let category: ActivityCategory;
+    let aiReasoning: string;
+
+    if (input.manualCategory === 'AUTO') {
+      const classified = await classifyActivityFast(input.title);
+      category = classified.category;
+      aiReasoning = classified.aiReasoning;
+    } else {
+      category = input.manualCategory;
+      aiReasoning = 'Selected manually in composer';
+      await saveActivityCache(input.title, category, aiReasoning, 'user');
+    }
+
+    await upsertTimelineEntry(
+      {
+        startTimestamp: input.startTimestamp,
+        endTimestamp: input.endTimestamp,
+        title: input.title,
+        category,
+        aiReasoning,
+      },
+      effectiveNow
+    );
+    onActivityMutated?.();
+  };
+
+  const handleOverrideCategory = async (id: string, nextCategory: ActivityCategory) => {
+    await updateEntryCategory(id, nextCategory, Date.now());
+    onActivityMutated?.();
+  };
+
+  const handleDeleteEntry = async (id: string) => {
+    await deleteTimelineEntry(id, Date.now());
+    onActivityMutated?.();
+  };
+
+  const handleLogGap = (startTimestamp: number, endTimestamp: number) => {
+    setPrefillRange({
+      startTimestamp,
+      endTimestamp,
+      requestId: Date.now(),
+    });
+  };
 
   return (
     <motion.div
@@ -100,132 +164,27 @@ export function LivePulseView({ entries, nowMs }: LivePulseViewProps) {
 
       {/* Main Two-Column SaaS Grid */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Composer Shell + Continuous Rolling Timeline Rail */}
+        {/* Left: Interactive Composer + Continuous Rolling Timeline Rail */}
         <div className="space-y-5 lg:col-span-7 xl:col-span-8">
-          <section className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-4 sm:p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[var(--cp-text)]">
-                Log Activity to Rolling 24h Rail
-              </h2>
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
-                IndexedDB Ready • Composer in Phase 3
-              </span>
-            </div>
+          <ActivityComposer
+            nowMs={nowMs}
+            existingEntries={entries}
+            prefillRange={prefillRange}
+            onSubmitEntry={handleSubmitEntry}
+          />
 
-            <div className="grid gap-2.5 sm:grid-cols-12">
-              <div className="sm:col-span-3">
-                <div className="rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/70 px-3 py-2 text-xs text-[var(--cp-text-muted)]">
-                  Date: <span className="font-medium text-[var(--cp-text)]">Today</span>
-                </div>
-              </div>
-              <div className="sm:col-span-4">
-                <div className="rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/70 px-3 py-2 font-mono text-xs text-[var(--cp-text-muted)]">
-                  {format(subHours(now, 1), 'HH:mm')} – {format(now, 'HH:mm')}
-                </div>
-              </div>
-              <div className="flex gap-2 sm:col-span-5">
-                <div className="flex-1 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/70 px-3 py-2 text-xs text-[var(--cp-text-subtle)]">
-                  e.g. &quot;Build API endpoints&quot;
-                </div>
-                <button
-                  type="button"
-                  disabled
-                  className="inline-flex cursor-not-allowed items-center gap-1 rounded-xl bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-400 opacity-80"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Log</span>
-                </button>
-              </div>
-            </div>
-          </section>
-
-          {/* Continuous 24h Vertical Timeline */}
-          <section className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-4 sm:p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Layers className="h-4 w-4 text-emerald-400" />
-                <h2 className="text-sm font-semibold text-[var(--cp-text)]">
-                  Continuous 24-Hour Timeline
-                </h2>
-              </div>
-              <span className="font-mono text-xs text-[var(--cp-text-subtle)]">
-                WHERE endTimestamp &gt;= Now - 24h
-              </span>
-            </div>
-
-            <div className="relative space-y-3 pl-6 before:absolute before:top-2 before:bottom-2 before:left-2.5 before:w-px before:bg-[var(--cp-border)]">
-              <div className="relative flex items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3.5 py-2.5">
-                <span className="absolute -left-[19px] h-2.5 w-2.5 rounded-full bg-emerald-400 ring-4 ring-[var(--cp-surface)]" />
-                <span className="text-xs font-medium text-emerald-400">
-                  Live Edge • {format(now, 'HH:mm')}
-                </span>
-                <span className="text-xs text-[var(--cp-text-muted)]">
-                  {entries.length === 0
-                    ? 'No entries in the past 24h yet'
-                    : `${entries.length} active entries`}
-                </span>
-              </div>
-
-              {entries
-                .slice()
-                .reverse()
-                .map((entry) => {
-                  const meta = CATEGORY_META[entry.category];
-                  return (
-                    <div
-                      key={entry.id}
-                      className="relative flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/60 px-3.5 py-2.5"
-                    >
-                      <span
-                        className="absolute -left-[18px] h-2 w-2 rounded-full ring-4 ring-[var(--cp-surface)]"
-                        style={{ backgroundColor: meta.hex }}
-                      />
-                      <div>
-                        <p className="text-xs font-medium text-[var(--cp-text)]">{entry.title}</p>
-                        <p className="font-mono text-[11px] text-[var(--cp-text-muted)]">
-                          {format(new Date(entry.startTimestamp), 'MMM d, HH:mm')} –{' '}
-                          {format(new Date(entry.endTimestamp), 'HH:mm')} (
-                          {formatDurationShort(entry.durationMinutes)})
-                        </p>
-                      </div>
-                      <span
-                        className="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
-                        style={{
-                          backgroundColor: `${meta.hex}20`,
-                          color: meta.hex,
-                        }}
-                      >
-                        {meta.shortLabel}
-                      </span>
-                    </div>
-                  );
-                })}
-
-              <div className="relative flex items-center gap-2 py-1">
-                <span className="absolute -left-[18px] h-2 w-2 rounded-full bg-slate-500 ring-4 ring-[var(--cp-surface)]" />
-                <MoonStar className="h-3.5 w-3.5 text-violet-400" />
-                <span className="font-mono text-[11px] font-medium tracking-wider text-violet-400 uppercase">
-                  12:00 AM Midnight Divider
-                </span>
-                <div className="h-px flex-1 border-t border-dashed border-violet-500/35" />
-              </div>
-
-              <div className="relative flex items-center justify-between rounded-xl border border-dashed border-[var(--cp-border)] bg-[var(--cp-surface-elevated)]/40 px-3.5 py-2.5">
-                <span className="absolute -left-[18px] h-2 w-2 rounded-full bg-slate-500 ring-4 ring-[var(--cp-surface)]" />
-                <span className="font-mono text-xs text-[var(--cp-text-muted)]">
-                  Rolling Cutoff • {format(windowStart, 'MMM d, HH:mm')}
-                </span>
-                <span className="text-xs text-[var(--cp-text-subtle)]">
-                  Older entries drop off live view automatically
-                </span>
-              </div>
-            </div>
-          </section>
+          <RollingTimeline
+            entries={entries}
+            nowMs={nowMs}
+            onLogGap={handleLogGap}
+            onOverrideCategory={handleOverrideCategory}
+            onDeleteEntry={handleDeleteEntry}
+          />
         </div>
 
         {/* Right: Live 24h Pulse Ring */}
         <aside className="space-y-5 lg:col-span-5 xl:col-span-4">
-          <section className="rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-5">
+          <section className="sticky top-24 rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-5">
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--cp-text)]">
@@ -234,7 +193,7 @@ export function LivePulseView({ entries, nowMs }: LivePulseViewProps) {
                 <p className="text-xs text-[var(--cp-text-muted)]">
                   {breakdown.totalLoggedMinutes > 0
                     ? `${formatDurationShort(breakdown.totalLoggedMinutes)} logged • ${formatDurationShort(breakdown.unloggedMinutes)} unlogged`
-                    : 'Live IndexedDB totals (0m logged)'}
+                    : 'Log an entry to compute your live 24h ring'}
                 </p>
               </div>
               <Sparkles className="h-4 w-4 text-emerald-400" />

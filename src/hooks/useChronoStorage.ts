@@ -97,9 +97,14 @@ export function useChronoStorage() {
     await updateSettings({ geminiApiKeys: nextKeys }, chronoDb);
   };
 
+  const refreshNow = () => {
+    setNowMs(Date.now());
+  };
+
   return {
     isReady,
     nowMs,
+    refreshNow,
     settings: resolvedSettings,
     rollingEntries,
     dailySummaries,

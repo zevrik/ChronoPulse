@@ -14,6 +14,7 @@ export function App() {
 
   const {
     nowMs,
+    refreshNow,
     settings,
     rollingEntries,
     dailySummaries,
@@ -70,7 +71,12 @@ export function App() {
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
           <AnimatePresence mode="wait">
             {activeTab === 'live' ? (
-              <LivePulseView key="live" entries={rollingEntries} nowMs={nowMs} />
+              <LivePulseView
+                key="live"
+                entries={rollingEntries}
+                nowMs={nowMs}
+                onActivityMutated={refreshNow}
+              />
             ) : (
               <PastDaysArchiveView key="archive" summaries={dailySummaries} />
             )}
