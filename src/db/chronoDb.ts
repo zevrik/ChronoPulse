@@ -3,6 +3,8 @@ import type {
   ActivityCacheRecord,
   AppSettingsRecord,
   DailySummary,
+  HourlyMetricRecord,
+  RoutineSignatureRecord,
   TimelineEntry,
 } from '../types/chrono';
 
@@ -11,6 +13,8 @@ export class ChronoPulseDatabase extends Dexie {
   dailySummaries!: EntityTable<DailySummary, 'dateKey'>;
   activityCache!: EntityTable<ActivityCacheRecord, 'phraseHash'>;
   settings!: EntityTable<AppSettingsRecord, 'id'>;
+  hourlyMetrics!: EntityTable<HourlyMetricRecord, 'id'>;
+  routineSignatures!: EntityTable<RoutineSignatureRecord, 'signatureKey'>;
 
   constructor(dbName = 'ChronoPulseDB') {
     super(dbName);
@@ -19,6 +23,15 @@ export class ChronoPulseDatabase extends Dexie {
       dailySummaries: 'dateKey, calculatedAt',
       activityCache: 'phraseHash, normalizedPhrase, updatedAt',
       settings: 'id',
+    });
+
+    this.version(2).stores({
+      timelineEntries: 'id, startTimestamp, endTimestamp, rolledUpDate, category, contextLabel',
+      dailySummaries: 'dateKey, calculatedAt',
+      activityCache: 'phraseHash, normalizedPhrase, updatedAt',
+      settings: 'id',
+      hourlyMetrics: 'id, dateKey, weekday, hour',
+      routineSignatures: 'signatureKey, normalizedPhrase, hourBucket, occurrences, lastSeenDateKey',
     });
   }
 }

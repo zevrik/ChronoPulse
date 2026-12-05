@@ -1,12 +1,20 @@
 import type { ChronoPulseDatabase } from './chronoDb';
 import { chronoDb } from './chronoDb';
-import type {
-  ActivityCacheRecord,
-  ActivityCategory,
-  AppSettingsRecord,
-  DailySummary,
-  TimelineEntry,
+import {
+  DEFAULT_COACHING_GOALS,
+  type ActivityCacheRecord,
+  type ActivityCategory,
+  type AppSettingsRecord,
+  type ContextLabel,
+  type DailySummary,
+  type HourlyMetricRecord,
+  type RoutineSignatureRecord,
+  type TimelineEntry,
 } from '../types/chrono';
+import {
+  computeLongestProductiveSession,
+  splitIntervalByHour,
+} from '../utils/analyticsEngine';
 import {
   buildDailySummaryFromCategoryMinutes,
   DEFAULT_PRUNE_HOURS,
@@ -23,6 +31,7 @@ export const DEFAULT_SETTINGS: AppSettingsRecord = {
   cloudModel: 'gemini-3.1-flash-lite',
   trendModel: 'gemini-3.8-flash',
   autoPruneHours: DEFAULT_PRUNE_HOURS,
+  coachingGoals: DEFAULT_COACHING_GOALS,
   updatedAt: 0,
 };
 
@@ -39,7 +48,6 @@ export async function computePhraseHash(phrase: string): Promise<string> {
       .map((byte) => byte.toString(16).padStart(2, '0'))
       .join('');
   }
-  // Fallback deterministic FNV-1a hex if SubtleCrypto is unavailable
   let hash = 0x811c9dc5;
   for (let i = 0; i < normalized.length; i += 1) {
     hash ^= normalized.charCodeAt(i);
@@ -53,6 +61,11 @@ export async function getOrInitSettings(
 ): Promise<AppSettingsRecord> {
   const existing = await db.settings.get('singleton');
   if (existing) {
+    if (!existing.coachingGoals || existing.coachingGoals.length === 0) {
+      const upgraded = { ...existing, coachingGoals: DEFAULT_COACHING_GOALS };
+      await db.settings.put(upgraded);
+      return upgraded;
+    }
     return existing;
   }
 
@@ -94,8 +107,67 @@ export async function getRolling24hEntries(
     .sortBy('startTimestamp');
 }
 
+async function recordRoutineSignature(
+  entry: TimelineEntry,
+  db: ChronoPulseDatabase
+): Promise<void> {
+  const normalized = normalizePhrase(entry.title);
+  if (!normalized) return;
+
+  const startDate = new Date(entry.startTimestamp);
+  const hourBucket = startDate.getHours();
+  const startMinutesOfDay = startDate.getHours() * 60 + startDate.getMinutes();
+  const dateKey = toDateKey(entry.startTimestamp);
+  const signatureKey = `${normalized}::${hourBucket}`;
+
+  const existing = await db.routineSignatures.get(signatureKey);
+  if (!existing) {
+    const record: RoutineSignatureRecord = {
+      signatureKey,
+      normalizedPhrase: normalized,
+      displayLabel: entry.title.trim(),
+      category: entry.category,
+      contextLabel: entry.contextLabel ?? null,
+      hourBucket,
+      avgStartMinutesOfDay: startMinutesOfDay,
+      avgDurationMinutes: entry.durationMinutes,
+      occurrences: 1,
+      lastSeenDateKey: dateKey,
+    };
+    await db.routineSignatures.put(record);
+    return;
+  }
+
+  if (existing.lastSeenDateKey === dateKey) {
+    // Update same-day metadata without inflating occurrence count
+    await db.routineSignatures.put({
+      ...existing,
+      category: entry.category,
+      contextLabel: entry.contextLabel ?? existing.contextLabel ?? null,
+      avgStartMinutesOfDay: startMinutesOfDay,
+      avgDurationMinutes: entry.durationMinutes,
+    });
+    return;
+  }
+
+  const nextCount = existing.occurrences + 1;
+  await db.routineSignatures.put({
+    ...existing,
+    category: entry.category,
+    contextLabel: entry.contextLabel ?? existing.contextLabel ?? null,
+    avgStartMinutesOfDay: Math.round(
+      (existing.avgStartMinutesOfDay * existing.occurrences + startMinutesOfDay) / nextCount
+    ),
+    avgDurationMinutes: Math.round(
+      (existing.avgDurationMinutes * existing.occurrences + entry.durationMinutes) / nextCount
+    ),
+    occurrences: nextCount,
+    lastSeenDateKey: dateKey,
+  });
+}
+
 /**
- * Recomputes dailySummaries for one or more past calendar days (dateKey < todayKey)
+ * Recomputes dailySummaries and hourlyMetrics for one or more past calendar days (dateKey < todayKey)
  * from all timelineEntries intersecting those dates.
  */
 export async function recomputeSummariesForDateKeys(
@@ -111,8 +183,14 @@ export async function recomputeSummariesForDateKeys(
   const allEntries = await db.timelineEntries.toArray();
 
   const perDayTotals = new Map<string, Record<ActivityCategory, number>>();
+  const perDayContext = new Map<string, Partial<Record<ContextLabel, number>>>();
+  const perDayEntries = new Map<string, TimelineEntry[]>();
+  const hourlyMap = new Map<string, HourlyMetricRecord>();
+
   for (const key of pastDateKeys) {
     perDayTotals.set(key, { PRODUCTIVITY: 0, NECESSARY: 0, FUN: 0, WASTE: 0 });
+    perDayContext.set(key, {});
+    perDayEntries.set(key, []);
   }
 
   for (const entry of allEntries) {
@@ -121,29 +199,95 @@ export async function recomputeSummariesForDateKeys(
       const bucket = perDayTotals.get(slice.dateKey);
       if (bucket) {
         bucket[entry.category] += slice.minutes;
+
+        if (entry.contextLabel) {
+          const ctxBucket = perDayContext.get(slice.dateKey)!;
+          ctxBucket[entry.contextLabel] = (ctxBucket[entry.contextLabel] ?? 0) + slice.minutes;
+        }
+
+        perDayEntries.get(slice.dateKey)!.push({
+          ...entry,
+          startTimestamp: slice.startTimestamp,
+          endTimestamp: slice.endTimestamp,
+          durationMinutes: slice.minutes,
+        });
+      }
+    }
+
+    const hourSlices = splitIntervalByHour(entry.startTimestamp, entry.endTimestamp);
+    for (const hSlice of hourSlices) {
+      if (!targetSet.has(hSlice.dateKey)) continue;
+      let rec = hourlyMap.get(hSlice.id);
+      if (!rec) {
+        rec = {
+          id: hSlice.id,
+          dateKey: hSlice.dateKey,
+          weekday: hSlice.weekday,
+          hour: hSlice.hour,
+          productivityMinutes: 0,
+          necessaryMinutes: 0,
+          funMinutes: 0,
+          wasteMinutes: 0,
+          contextMinutes: {},
+        };
+        hourlyMap.set(hSlice.id, rec);
+      }
+
+      if (entry.category === 'PRODUCTIVITY') rec.productivityMinutes += hSlice.minutes;
+      else if (entry.category === 'NECESSARY') rec.necessaryMinutes += hSlice.minutes;
+      else if (entry.category === 'FUN') rec.funMinutes += hSlice.minutes;
+      else if (entry.category === 'WASTE') rec.wasteMinutes += hSlice.minutes;
+
+      if (entry.contextLabel) {
+        rec.contextMinutes = rec.contextMinutes ?? {};
+        rec.contextMinutes[entry.contextLabel] =
+          (rec.contextMinutes[entry.contextLabel] ?? 0) + hSlice.minutes;
       }
     }
   }
 
   const committed: DailySummary[] = [];
-  await db.transaction('rw', db.dailySummaries, db.timelineEntries, async () => {
-    for (const dateKey of pastDateKeys) {
-      const totals = perDayTotals.get(dateKey)!;
-      const summary = buildDailySummaryFromCategoryMinutes(dateKey, totals, nowMs);
-      await db.dailySummaries.put(summary);
-      committed.push(summary);
-    }
+  await db.transaction(
+    'rw',
+    db.dailySummaries,
+    db.timelineEntries,
+    db.hourlyMetrics,
+    async () => {
+      for (const dateKey of pastDateKeys) {
+        const totals = perDayTotals.get(dateKey)!;
+        const baseSummary = buildDailySummaryFromCategoryMinutes(dateKey, totals, nowMs);
+        const dayEntries = perDayEntries.get(dateKey) ?? [];
+        const longestProductiveSessionMinutes = computeLongestProductiveSession(dayEntries);
+        const idleMinutes = Math.max(0, 1440 - baseSummary.totalLoggedMinutes);
 
-    // Mark entries whose entire span falls strictly before today as rolledUp
-    for (const entry of allEntries) {
-      const entryEndKey = toDateKey(entry.endTimestamp);
-      const entrySlices = splitIntervalByCalendarDay(entry.startTimestamp, entry.endTimestamp);
-      const touchesTarget = entrySlices.some((slice) => targetSet.has(slice.dateKey));
-      if (touchesTarget && entryEndKey < todayKey && entry.rolledUpDate !== entryEndKey) {
-        await db.timelineEntries.update(entry.id, { rolledUpDate: entryEndKey });
+        const summary: DailySummary = {
+          ...baseSummary,
+          longestProductiveSessionMinutes,
+          idleMinutes,
+          contextMinutes: perDayContext.get(dateKey) ?? {},
+        };
+        await db.dailySummaries.put(summary);
+        committed.push(summary);
+
+        // Refresh hourlyMetrics rows for this past dateKey cleanly
+        await db.hourlyMetrics.where('dateKey').equals(dateKey).delete();
+      }
+
+      const hourlyRows = Array.from(hourlyMap.values());
+      if (hourlyRows.length > 0) {
+        await db.hourlyMetrics.bulkPut(hourlyRows);
+      }
+
+      for (const entry of allEntries) {
+        const entryEndKey = toDateKey(entry.endTimestamp);
+        const entrySlices = splitIntervalByCalendarDay(entry.startTimestamp, entry.endTimestamp);
+        const touchesTarget = entrySlices.some((slice) => targetSet.has(slice.dateKey));
+        if (touchesTarget && entryEndKey < todayKey && entry.rolledUpDate !== entryEndKey) {
+          await db.timelineEntries.update(entry.id, { rolledUpDate: entryEndKey });
+        }
       }
     }
-  });
+  );
 
   return committed;
 }
@@ -154,6 +298,7 @@ export interface UpsertTimelineEntryInput {
   endTimestamp: number;
   title: string;
   category: ActivityCategory;
+  contextLabel?: ContextLabel | null;
   aiReasoning?: string;
 }
 
@@ -177,13 +322,14 @@ export async function upsertTimelineEntry(
     durationMinutes,
     title: input.title.trim(),
     category: input.category,
+    contextLabel: input.contextLabel ?? null,
     aiReasoning: input.aiReasoning?.trim() ?? 'Manual / local classification',
     rolledUpDate: null,
   };
 
   await db.timelineEntries.put(entry);
+  await recordRoutineSignature(entry, db);
 
-  // If entry touches any past calendar day (e.g. Yesterday), keep dailySummaries accurate.
   const slices = splitIntervalByCalendarDay(entry.startTimestamp, entry.endTimestamp);
   const todayKey = toDateKey(nowMs);
   const pastKeys = slices.map((s) => s.dateKey).filter((key) => key < todayKey);
@@ -209,8 +355,8 @@ export async function updateEntryCategory(
     aiReasoning: 'Manually overridden by user',
   };
   await db.timelineEntries.put(updated);
+  await recordRoutineSignature(updated, db);
 
-  // Learn user preference in activityCache for instant future resolution
   const normalized = normalizePhrase(existing.title);
   if (normalized) {
     const phraseHash = await computePhraseHash(normalized);
@@ -224,6 +370,32 @@ export async function updateEntryCategory(
     };
     await db.activityCache.put(cacheEntry);
   }
+
+  const slices = splitIntervalByCalendarDay(existing.startTimestamp, existing.endTimestamp);
+  const todayKey = toDateKey(nowMs);
+  const pastKeys = slices.map((s) => s.dateKey).filter((key) => key < todayKey);
+  if (pastKeys.length > 0) {
+    await recomputeSummariesForDateKeys(pastKeys, nowMs, db);
+  }
+
+  return updated;
+}
+
+export async function updateEntryContextLabel(
+  id: string,
+  contextLabel: ContextLabel | null,
+  nowMs: number = Date.now(),
+  db: ChronoPulseDatabase = chronoDb
+): Promise<TimelineEntry | null> {
+  const existing = await db.timelineEntries.get(id);
+  if (!existing) return null;
+
+  const updated: TimelineEntry = {
+    ...existing,
+    contextLabel,
+  };
+  await db.timelineEntries.put(updated);
+  await recordRoutineSignature(updated, db);
 
   const slices = splitIntervalByCalendarDay(existing.startTimestamp, existing.endTimestamp);
   const todayKey = toDateKey(nowMs);
@@ -370,4 +542,47 @@ export async function saveActivityCache(
   };
   await db.activityCache.put(record);
   return record;
+}
+
+/**
+ * Permanently wipes ALL locally stored ChronoPulse data across every IndexedDB
+ * store (timelineEntries, dailySummaries, activityCache, hourlyMetrics,
+ * routineSignatures, settings) and browser localStorage keys. Cannot be undone.
+ */
+export async function clearAllLocalData(
+  db: ChronoPulseDatabase = chronoDb
+): Promise<void> {
+  await db.transaction(
+    'rw',
+    [
+      db.timelineEntries,
+      db.dailySummaries,
+      db.activityCache,
+      db.hourlyMetrics,
+      db.routineSignatures,
+      db.settings,
+    ],
+    async () => {
+      await Promise.all([
+        db.timelineEntries.clear(),
+        db.dailySummaries.clear(),
+        db.activityCache.clear(),
+        db.hourlyMetrics.clear(),
+        db.routineSignatures.clear(),
+        db.settings.clear(),
+      ]);
+
+      await db.settings.put({
+        ...DEFAULT_SETTINGS,
+        coachingGoals: DEFAULT_COACHING_GOALS,
+        updatedAt: Date.now(),
+      });
+    }
+  );
+
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.removeItem('chronopulse.theme');
+    window.localStorage.removeItem('chronopulse.geminiKey');
+    window.localStorage.removeItem('chronopulse.onboarded');
+  }
 }

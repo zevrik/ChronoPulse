@@ -4,8 +4,10 @@ import { ChronoPulseDatabase } from '../db/chronoDb';
 import {
   classifyActivityWithHybridAi,
   classifyEntriesBatchWithHybridAi,
+  generatePerformanceReport,
   generateRoutineProductivityCoach,
 } from './geminiEngine';
+import { DEFAULT_COACHING_GOALS } from '../types/chrono';
 
 const mockGenerateContent = vi.fn();
 
@@ -173,5 +175,39 @@ describe('geminiEngine hybrid routing & low-latency prompting', () => {
     expect(advice.reclaimableMinutes).toBe(50);
     expect(advice.reduceTargets[0]?.cutMinutes).toBe(50);
     expect(advice.projectedProductivityPct).toBeGreaterThan(advice.currentProductivityPct);
+  });
+
+  it('generates End-of-Week performance report with goal evaluations and comparison', async () => {
+    const now = new Date(2026, 11, 5, 17, 0, 0, 0).getTime();
+    const report = await generatePerformanceReport('week', {
+      summaries: [
+        {
+          dateKey: '2026-12-04',
+          totalLoggedMinutes: 750,
+          productivityMinutes: 270,
+          necessaryMinutes: 420,
+          funMinutes: 40,
+          wasteMinutes: 20,
+          productivityPct: 36,
+          necessaryPct: 56,
+          funPct: 5,
+          wastePct: 3,
+          longestProductiveSessionMinutes: 110,
+          idleMinutes: 690,
+          calculatedAt: now,
+        },
+      ],
+      liveEntries: [],
+      signatures: [],
+      goals: DEFAULT_COACHING_GOALS,
+      nowMs: now,
+      apiKeys: [],
+      skipNano: true,
+    });
+
+    expect(report.period).toBe('week');
+    expect(report.grade).toBe('A');
+    expect(report.goalEvaluations.length).toBeGreaterThan(0);
+    expect(report.recommendations.length).toBeGreaterThan(0);
   });
 });

@@ -1,12 +1,19 @@
 import { useState } from 'react';
 import { ArrowRight, BrainCircuit, Scissors, ShieldCheck, Sparkles } from 'lucide-react';
 import { generateRoutineProductivityCoach } from '../ai/geminiEngine';
-import type { DailySummary, TimelineEntry } from '../types/chrono';
+import type {
+  CoachingGoal,
+  DailySummary,
+  RoutineSignatureRecord,
+  TimelineEntry,
+} from '../types/chrono';
 import type { RoutineCoachingAdvice } from '../utils/routineAnalyzer';
 
 interface RoutineCoachCardProps {
   entries: TimelineEntry[];
   summaries: DailySummary[];
+  goals?: CoachingGoal[];
+  signatures?: RoutineSignatureRecord[];
   nowMs: number;
   apiKeys: string[];
   cloudModel: string;
@@ -15,6 +22,8 @@ interface RoutineCoachCardProps {
 export function RoutineCoachCard({
   entries,
   summaries,
+  goals,
+  signatures,
   nowMs,
   apiKeys,
   cloudModel,
@@ -28,6 +37,8 @@ export function RoutineCoachCard({
       const result = await generateRoutineProductivityCoach(entries, summaries, nowMs, {
         apiKeys,
         model: cloudModel,
+        goals,
+        signatures,
       });
       setAdvice(result);
     } finally {

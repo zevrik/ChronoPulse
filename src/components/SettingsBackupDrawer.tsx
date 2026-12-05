@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Cpu,
   Database,
   Download,
@@ -39,6 +40,7 @@ interface SettingsBackupDrawerProps {
   onOpenOnboarding: () => void;
   onRunRollupNow: () => Promise<{ rolledUpCount: number }>;
   onLoadDemoData: () => Promise<void>;
+  onDeleteAllData: () => Promise<void>;
   rollingCount: number;
   totalEntriesCount: number;
   summariesCount: number;
@@ -59,6 +61,7 @@ export function SettingsBackupDrawer({
   onOpenOnboarding,
   onRunRollupNow,
   onLoadDemoData,
+  onDeleteAllData,
   rollingCount,
   totalEntriesCount,
   summariesCount,
@@ -72,12 +75,14 @@ export function SettingsBackupDrawer({
     text: string;
   } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setDraftKeysText(apiKeys.join('\n'));
       setDraftModel(cloudModel);
+      setConfirmDeleteOpen(false);
     }
   }, [apiKeys, cloudModel, isOpen]);
 
@@ -500,6 +505,85 @@ export function SettingsBackupDrawer({
                     percentages.
                   </p>
                 </div>
+              </section>
+
+              {/* Danger Zone: Permanent Local Wipe */}
+              <section className="space-y-3 rounded-2xl border border-rose-500/35 bg-rose-500/5 p-4">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                  <div className="space-y-1 text-xs">
+                    <h3 className="font-semibold text-rose-400">
+                      Danger Zone — Delete All Local Data
+                    </h3>
+                    <p className="text-[var(--cp-text-muted)]">
+                      Permanently erases all timeline entries, past-day archives, heatmaps, routine
+                      signatures, cached AI rules, coaching goals, and saved API keys from your
+                      browser.
+                    </p>
+                  </div>
+                </div>
+
+                {!confirmDeleteOpen ? (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setConfirmDeleteOpen(true)}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs font-semibold text-rose-400 transition hover:bg-rose-500/20 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete All Local Data</span>
+                  </button>
+                ) : (
+                  <div className="space-y-2.5 rounded-xl border border-rose-500/50 bg-[var(--cp-surface)] p-3">
+                    <p className="text-xs font-semibold text-rose-400">
+                      Warning: This completely removes everything and can never be undone!
+                    </p>
+                    <p className="text-[11px] text-[var(--cp-text-muted)]">
+                      Once deleted, your data cannot be recovered unless you already exported a
+                      JSON backup above.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmDeleteOpen(false)}
+                        className="rounded-lg border border-[var(--cp-border)] bg-[var(--cp-surface-elevated)] px-3 py-2 text-xs font-medium text-[var(--cp-text)] transition hover:border-slate-500/50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setIsBusy(true);
+                          try {
+                            await onDeleteAllData();
+                            setDraftKeysText('');
+                            setDraftModel('gemini-3.1-flash-lite');
+                            setConfirmDeleteOpen(false);
+                            setStatusNotice({
+                              type: 'success',
+                              text: 'All local data has been permanently deleted.',
+                            });
+                          } catch (error) {
+                            setStatusNotice({
+                              type: 'error',
+                              text:
+                                error instanceof Error
+                                  ? error.message
+                                  : 'Failed to delete local data.',
+                            });
+                          } finally {
+                            setIsBusy(false);
+                          }
+                        }}
+                        className="rounded-lg bg-rose-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-400 disabled:opacity-50"
+                      >
+                        Yes, Delete Forever
+                      </button>
+                    </div>
+                  </div>
+                )}
               </section>
             </div>
           </motion.aside>

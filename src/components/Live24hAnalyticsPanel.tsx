@@ -7,7 +7,9 @@ import {
   CATEGORY_ORDER,
   UNLOGGED_HEX,
   type ActivityCategory,
+  type CoachingGoal,
   type DailySummary,
+  type RoutineSignatureRecord,
   type TimelineEntry,
 } from '../types/chrono';
 import {
@@ -26,6 +28,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 46; // 289.0265
 interface Live24hAnalyticsPanelProps {
   entries: TimelineEntry[];
   summaries: DailySummary[];
+  goals?: CoachingGoal[];
+  signatures?: RoutineSignatureRecord[];
   nowMs: number;
   apiKeys: string[];
   cloudModel: string;
@@ -42,6 +46,8 @@ function formatDurationShort(minutes: number): string {
 export function Live24hAnalyticsPanel({
   entries,
   summaries,
+  goals,
+  signatures,
   nowMs,
   apiKeys,
   cloudModel,
@@ -320,6 +326,8 @@ export function Live24hAnalyticsPanel({
       <RoutineCoachCard
         entries={entries}
         summaries={summaries}
+        goals={goals}
+        signatures={signatures}
         nowMs={nowMs}
         apiKeys={apiKeys}
         cloudModel={cloudModel}

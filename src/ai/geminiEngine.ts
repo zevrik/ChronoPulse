@@ -2,7 +2,21 @@ import { GoogleGenAI, Type } from '@google/genai';
 import type { ChronoPulseDatabase } from '../db/chronoDb';
 import { chronoDb } from '../db/chronoDb';
 import { lookupActivityCache, saveActivityCache } from '../db/chronoRepository';
-import type { ActivityCategory, DailySummary, TimelineEntry } from '../types/chrono';
+import type {
+  ActivityCategory,
+  CoachingGoal,
+  ContextLabel,
+  DailySummary,
+  RoutineSignatureRecord,
+  TimelineEntry,
+} from '../types/chrono';
+import {
+  comparePeriods,
+  detectRecurringRoutines,
+  evaluateGoalProgress,
+  type GoalEvaluation,
+  type PeriodComparison,
+} from '../utils/analyticsEngine';
 import { classifyByLocalHeuristics } from '../utils/quickClassifier';
 import {
   buildLocalRoutineCoaching,
@@ -540,6 +554,8 @@ export async function generateRoutineProductivityCoach(
     apiKeys?: string[];
     model?: string;
     skipNano?: boolean;
+    goals?: CoachingGoal[];
+    signatures?: RoutineSignatureRecord[];
   } = {}
 ): Promise<RoutineCoachingAdvice> {
   const snapshot = buildRoutineSnapshot(entries, summaries, nowMs);
@@ -548,6 +564,13 @@ export async function generateRoutineProductivityCoach(
   if (snapshot.entryCount === 0 && !snapshot.weeklyAvg) {
     return localBaseline;
   }
+
+  const activeGoals = (options.goals ?? [])
+    .filter((g) => g.enabled)
+    .map((g) => `${g.title} (${g.direction === 'at_least' ? '>=' : '<='} ${g.targetMinutesPerDay}m/d)`);
+  const routines = detectRecurringRoutines(options.signatures ?? [], entries)
+    .slice(0, 3)
+    .map((r) => r.statement);
 
   const compactDigest = {
     mins24h: {
@@ -562,9 +585,11 @@ export async function generateRoutineProductivityCoach(
     fun: snapshot.topFunBlocks,
     gap: snapshot.largestDaytimeGap,
     avg7d: snapshot.weeklyAvg,
+    goals: activeGoals,
+    routines,
   };
 
-  const coachPrompt = `Analyze this user's daily routine digest and tell them specifically which time/activities to reduce to increase Productivity & Creativity (never cut Daily Necessities like sleep/hygiene unless extreme). Digest:\n${JSON.stringify(
+  const coachPrompt = `Analyze this user's daily routine digest, active coaching goals, and recurring habits. Tell them specifically which time/activities to reduce to achieve their goals & increase Productivity/Creativity (protect Daily Necessities). Digest:\n${JSON.stringify(
     compactDigest
   )}`;
 
@@ -712,4 +737,225 @@ export async function generateRoutineProductivityCoach(
   }
 
   return localBaseline;
+}
+
+export interface PerformanceReport {
+  period: 'week' | 'month';
+  headline: string;
+  grade: 'A' | 'B' | 'C' | 'D';
+  trendSummary: string;
+  recommendations: string[];
+  goalEvaluations: GoalEvaluation[];
+  comparison: PeriodComparison;
+  sourceLabel: string;
+}
+
+function buildLocalPerformanceReport(
+  period: 'week' | 'month',
+  comparison: PeriodComparison,
+  goalEvaluations: GoalEvaluation[],
+  routines: string[]
+): PerformanceReport {
+  const curr = comparison.current;
+  const prev = comparison.previous;
+  const prodDelta = comparison.productivityDeltaPct;
+  const wasteDelta = comparison.wasteDeltaPct;
+
+  const metGoals = goalEvaluations.filter((g) => g.status !== 'needs_focus').length;
+  const goalRatio = goalEvaluations.length > 0 ? metGoals / goalEvaluations.length : 1;
+
+  let grade: PerformanceReport['grade'] = 'B';
+  if (curr.daysCount === 0) grade = 'C';
+  else if (curr.productivityPct >= 32 && goalRatio >= 0.66 && curr.wastePct <= 12) grade = 'A';
+  else if (curr.productivityPct >= 22 && curr.wastePct <= 20) grade = 'B';
+  else if (curr.productivityPct >= 14) grade = 'C';
+  else grade = 'D';
+
+  const periodName = period === 'week' ? 'Weekly' : 'Monthly';
+  const headline =
+    curr.daysCount === 0
+      ? `No ${period}ly data archived yet`
+      : `${periodName} Grade ${grade} • ${curr.productivityPct}% Productivity (${curr.avgProductivityMinutes}m/day avg)`;
+
+  const trendParts: string[] = [];
+  if (prev.daysCount > 0) {
+    trendParts.push(
+      `Productivity shifted ${prodDelta >= 0 ? `+${prodDelta}%` : `${prodDelta}%`} vs. previous ${period} (${prev.productivityPct}% → ${curr.productivityPct}%).`
+    );
+    trendParts.push(
+      `Time Waste changed by ${wasteDelta >= 0 ? `+${wasteDelta}%` : `${wasteDelta}%`} and longest productive sessions averaged ${curr.avgLongestSessionMinutes}m.`
+    );
+  } else if (curr.daysCount > 0) {
+    trendParts.push(
+      `Across ${curr.daysCount} archived days, longest productive blocks averaged ${curr.avgLongestSessionMinutes}m with ${curr.avgIdleMinutes}m unlogged/idle per day.`
+    );
+  } else {
+    trendParts.push(
+      `Log activities across multiple days (or load Demo Data) to unlock ${period}ly trend comparisons.`
+    );
+  }
+
+  const recommendations: string[] = [];
+  for (const g of goalEvaluations) {
+    if (g.status === 'needs_focus') {
+      const gap = Math.abs(g.actualMinutesPerDay - g.goal.targetMinutesPerDay);
+      recommendations.push(
+        `${g.goal.title}: currently ${g.actualMinutesPerDay}m/day vs. target ${g.goal.targetMinutesPerDay}m/day — shift ~${gap}m/day from ${curr.avgWasteMinutes > 15 ? 'Time Waste' : 'unlogged drift'}.`
+      );
+    }
+  }
+  if (routines.length > 0) {
+    recommendations.push(`Anchor deep work around detected pattern: "${routines[0]}".`);
+  }
+  if (recommendations.length === 0) {
+    recommendations.push(
+      'All active coaching goals are on track—maintain your nightly Daily Necessities baseline to sustain focus.'
+    );
+  }
+
+  return {
+    period,
+    headline,
+    grade,
+    trendSummary: trendParts.join(' '),
+    recommendations: recommendations.slice(0, 3),
+    goalEvaluations,
+    comparison,
+    sourceLabel: 'Local Trend Engine',
+  };
+}
+
+/**
+ * Generates an End-of-Week (7d) or End-of-Month (30d) personalized AI Performance Report
+ * combining configured coaching goals, period-over-period trends, and recurring routines.
+ */
+export async function generatePerformanceReport(
+  period: 'week' | 'month',
+  params: {
+    summaries: DailySummary[];
+    liveEntries: TimelineEntry[];
+    signatures: RoutineSignatureRecord[];
+    goals: CoachingGoal[];
+    nowMs?: number;
+    contextFilter?: ContextLabel | 'all';
+    apiKeys?: string[];
+    trendModel?: string;
+    skipNano?: boolean;
+  }
+): Promise<PerformanceReport> {
+  const nowMs = params.nowMs ?? Date.now();
+  const comparison = comparePeriods(
+    params.summaries,
+    period,
+    nowMs,
+    params.contextFilter ?? 'all'
+  );
+  const goalEvaluations = evaluateGoalProgress(
+    params.goals,
+    params.summaries,
+    params.liveEntries,
+    nowMs
+  );
+  const routines = detectRecurringRoutines(
+    params.signatures,
+    params.liveEntries,
+    params.contextFilter ?? 'all'
+  )
+    .slice(0, 4)
+    .map((r) => r.statement);
+
+  const fallback = buildLocalPerformanceReport(period, comparison, goalEvaluations, routines);
+  if (comparison.current.daysCount === 0) {
+    return fallback;
+  }
+
+  const compactDigest = {
+    period,
+    current: comparison.current,
+    previous: comparison.previous,
+    deltas: {
+      prodPct: comparison.productivityDeltaPct,
+      wastePct: comparison.wasteDeltaPct,
+      longestSessionMins: comparison.longestSessionDeltaMinutes,
+      idleMins: comparison.idleDeltaMinutes,
+    },
+    goals: goalEvaluations.map((g) => ({
+      title: g.goal.title,
+      actual: g.actualMinutesPerDay,
+      target: g.goal.targetMinutesPerDay,
+      status: g.status,
+    })),
+    routines,
+  };
+
+  const keys = (params.apiKeys ?? []).map((k) => k.trim()).filter(Boolean);
+  const modelCandidates = Array.from(
+    new Set([params.trendModel?.trim() || 'gemini-3.8-flash', 'gemini-2.5-flash'])
+  );
+
+  for (const apiKey of keys) {
+    const ai = new GoogleGenAI({ apiKey });
+    for (const model of modelCandidates) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: `Create a concise End-of-${period === 'week' ? 'Week' : 'Month'} performance report with trend-based coaching recommendations from this numeric summary:\n${JSON.stringify(
+            compactDigest
+          )}`,
+          config: {
+            temperature: 0.2,
+            maxOutputTokens: 260,
+            thinkingConfig: { thinkingBudget: 0 },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                headline: { type: Type.STRING },
+                grade: { type: Type.STRING, enum: ['A', 'B', 'C', 'D'] },
+                trendSummary: { type: Type.STRING },
+                recommendations: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: ['headline', 'grade', 'trendSummary', 'recommendations'],
+            },
+          },
+        });
+
+        const parsed = extractJsonObject(response.text ?? '');
+        const gradeRaw = typeof parsed?.grade === 'string' ? parsed.grade.toUpperCase() : '';
+        const grade: PerformanceReport['grade'] =
+          gradeRaw === 'A' || gradeRaw === 'B' || gradeRaw === 'C' || gradeRaw === 'D'
+            ? gradeRaw
+            : fallback.grade;
+
+        if (
+          typeof parsed?.headline === 'string' &&
+          typeof parsed?.trendSummary === 'string' &&
+          Array.isArray(parsed?.recommendations)
+        ) {
+          const recs = parsed.recommendations
+            .filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
+            .slice(0, 3);
+          return {
+            period,
+            headline: parsed.headline,
+            grade,
+            trendSummary: parsed.trendSummary,
+            recommendations: recs.length > 0 ? recs : fallback.recommendations,
+            goalEvaluations,
+            comparison,
+            sourceLabel: model,
+          };
+        }
+      } catch (error) {
+        if (isQuotaOrRateLimitError(error)) break;
+        if (isModelUnavailableError(error)) continue;
+        break;
+      }
+    }
+  }
+
+  return fallback;
 }

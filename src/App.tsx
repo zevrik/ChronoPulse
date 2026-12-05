@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import { AmbientPulseBackground } from './components/AmbientPulseBackground';
 import { Header } from './components/Header';
@@ -7,10 +7,11 @@ import { MorningRecapModal } from './components/MorningRecapModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { PastDaysArchiveView } from './components/PastDaysArchiveView';
 import { SettingsBackupDrawer } from './components/SettingsBackupDrawer';
+import { clearAllLocalData } from './db/chronoRepository';
 import { seedDemoWorkspace } from './db/demoSeeder';
 import { useChronoStorage } from './hooks/useChronoStorage';
 import { useMidnightRollup } from './hooks/useMidnightRollup';
-import type { ActiveTab } from './types/chrono';
+import { DEFAULT_COACHING_GOALS, type ActiveTab } from './types/chrono';
 import { detectAiEngineStatus, type AiEngineStatus } from './utils/aiStatus';
 
 const ONBOARDED_KEY = 'chronopulse.onboarded';
@@ -27,12 +28,17 @@ export function App() {
     settings,
     rollingEntries,
     dailySummaries,
+    hourlyMetrics,
+    routineSignatures,
     cacheCount,
     totalStoredEntriesCount,
     setTheme,
     setApiKeys,
     setCloudModel,
+    setCoachingGoals,
   } = useChronoStorage();
+
+  const coachingGoals = settings.coachingGoals ?? DEFAULT_COACHING_GOALS;
 
   const { recapSummary, dismissRecap, runRollupNow } = useMidnightRollup({
     isReady,
@@ -49,9 +55,12 @@ export function App() {
     isLocalReady: false,
   });
 
-  // Show onboarding once on a fresh, empty workspace
+  const hasCheckedOnboardingRef = useRef(false);
+
+  // Show onboarding once on initial load if workspace is completely empty
   useEffect(() => {
-    if (!isReady) return;
+    if (!isReady || hasCheckedOnboardingRef.current) return;
+    hasCheckedOnboardingRef.current = true;
     const alreadyOnboarded = window.localStorage.getItem(ONBOARDED_KEY) === '1';
     if (
       !alreadyOnboarded &&
@@ -122,6 +131,12 @@ export function App() {
     refreshNow();
   };
 
+  const handleDeleteAllData = async () => {
+    await clearAllLocalData();
+    dismissRecap();
+    refreshNow();
+  };
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="relative min-h-screen bg-[var(--cp-bg)] text-[var(--cp-text)]">
@@ -144,6 +159,8 @@ export function App() {
                 key="live"
                 entries={rollingEntries}
                 summaries={dailySummaries}
+                goals={coachingGoals}
+                signatures={routineSignatures}
                 nowMs={nowMs}
                 apiKeys={settings.geminiApiKeys}
                 cloudModel={settings.cloudModel}
@@ -153,8 +170,14 @@ export function App() {
               <PastDaysArchiveView
                 key="archive"
                 summaries={dailySummaries}
+                liveEntries={rollingEntries}
+                hourlyMetrics={hourlyMetrics}
+                signatures={routineSignatures}
+                goals={coachingGoals}
+                nowMs={nowMs}
                 apiKeys={settings.geminiApiKeys}
                 trendModel={settings.trendModel}
+                onSaveGoals={setCoachingGoals}
               />
             )}
           </AnimatePresence>
@@ -173,6 +196,7 @@ export function App() {
           onOpenOnboarding={() => setIsOnboardingOpen(true)}
           onRunRollupNow={runRollupNow}
           onLoadDemoData={handleLoadDemoData}
+          onDeleteAllData={handleDeleteAllData}
           rollingCount={rollingEntries.length}
           totalEntriesCount={totalStoredEntriesCount}
           summariesCount={dailySummaries.length}

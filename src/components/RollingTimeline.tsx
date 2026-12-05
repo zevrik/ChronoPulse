@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { format, subHours } from 'date-fns';
-import { Layers, MoonStar, PlusCircle, Trash2 } from 'lucide-react';
+import { Layers, MoonStar, PlusCircle, Tag, Trash2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   CATEGORY_META,
   CATEGORY_ORDER,
+  CONTEXT_LABELS,
+  CONTEXT_META,
   type ActivityCategory,
+  type ContextLabel,
   type TimelineEntry,
 } from '../types/chrono';
 import { buildContinuousTimelineItems } from '../utils/timelineEngine';
@@ -13,8 +16,10 @@ import { buildContinuousTimelineItems } from '../utils/timelineEngine';
 interface RollingTimelineProps {
   entries: TimelineEntry[];
   nowMs: number;
+  contextFilter?: ContextLabel | 'all';
   onLogGap: (startTimestamp: number, endTimestamp: number) => void;
   onOverrideCategory: (id: string, nextCategory: ActivityCategory) => Promise<void>;
+  onOverrideContext: (id: string, nextContext: ContextLabel | null) => Promise<void>;
   onDeleteEntry: (id: string) => Promise<void>;
 }
 
@@ -29,8 +34,10 @@ function formatDurationShort(minutes: number): string {
 export function RollingTimeline({
   entries,
   nowMs,
+  contextFilter = 'all',
   onLogGap,
   onOverrideCategory,
+  onOverrideContext,
   onDeleteEntry,
 }: RollingTimelineProps) {
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
@@ -47,6 +54,17 @@ export function RollingTimeline({
           <h2 className="text-sm font-semibold text-[var(--cp-text)]">
             Continuous 24-Hour Timeline
           </h2>
+          {contextFilter !== 'all' && (
+            <span
+              className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+              style={{
+                backgroundColor: `${CONTEXT_META[contextFilter].hex}20`,
+                color: CONTEXT_META[contextFilter].hex,
+              }}
+            >
+              #{CONTEXT_META[contextFilter].label.toLowerCase()}
+            </span>
+          )}
         </div>
         <span className="font-mono text-xs text-[var(--cp-text-subtle)]">
           Live Window: [Now - 24h] → [Now]
@@ -62,8 +80,10 @@ export function RollingTimeline({
           </span>
           <span className="text-xs text-[var(--cp-text-muted)]">
             {entries.length === 0
-              ? 'Log an activity above or click a gap below'
-              : `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} in past 24h`}
+              ? contextFilter === 'all'
+                ? 'Log an activity above or click a gap below'
+                : `No #${CONTEXT_META[contextFilter].label.toLowerCase()} entries in past 24h`
+              : `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} shown`}
           </span>
         </div>
 
@@ -90,6 +110,7 @@ export function RollingTimeline({
             }
 
             if (item.type === 'gap') {
+              if (contextFilter !== 'all') return null;
               return (
                 <motion.div
                   key={item.id}
@@ -122,7 +143,8 @@ export function RollingTimeline({
 
             const { entry, isPartialAtCutoff } = item;
             const meta = CATEGORY_META[entry.category];
-            const isEditingCategory = editingEntryId === entry.id;
+            const ctxMeta = entry.contextLabel ? CONTEXT_META[entry.contextLabel] : null;
+            const isEditing = editingEntryId === entry.id;
 
             return (
               <motion.article
@@ -149,6 +171,21 @@ export function RollingTimeline({
                       <h3 className="truncate text-sm font-medium text-[var(--cp-text)]">
                         {entry.title}
                       </h3>
+                      {ctxMeta && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingEntryId((prev) => (prev === entry.id ? null : entry.id))
+                          }
+                          className="rounded-md px-1.5 py-0.5 text-[10px] font-medium transition hover:opacity-80"
+                          style={{
+                            backgroundColor: `${ctxMeta.hex}18`,
+                            color: ctxMeta.hex,
+                          }}
+                        >
+                          #{ctxMeta.label.toLowerCase()}
+                        </button>
+                      )}
                       {isPartialAtCutoff && (
                         <span className="rounded bg-slate-500/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--cp-text-muted)]">
                           Partially before 24h cutoff
@@ -167,19 +204,31 @@ export function RollingTimeline({
                     </p>
                   </div>
 
-                  {/* Category Override Pill & Delete */}
+                  {/* Category Override Pill, Context Trigger & Delete */}
                   <div className="flex items-center gap-1.5">
                     {entry.aiReasoning.includes('Refining with Gemini AI') && (
                       <span className="cp-ai-shimmer rounded-full border border-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                         Refining...
                       </span>
                     )}
+                    {!ctxMeta && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingEntryId((prev) => (prev === entry.id ? null : entry.id))
+                        }
+                        title="Add context tag"
+                        className="rounded-lg p-1 text-[var(--cp-text-subtle)] opacity-60 transition hover:bg-[var(--cp-surface)] hover:text-[var(--cp-text)] group-hover:opacity-100"
+                      >
+                        <Tag className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
                         setEditingEntryId((prev) => (prev === entry.id ? null : entry.id))
                       }
-                      title="Click to override category"
+                      title="Click to override category or context"
                       className="rounded-full px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-85"
                       style={{
                         backgroundColor: `${meta.hex}20`,
@@ -201,37 +250,85 @@ export function RollingTimeline({
                   </div>
                 </div>
 
-                {/* Inline Category Override Switcher */}
-                {isEditingCategory && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--cp-border)] pt-2.5">
-                    <span className="text-[11px] text-[var(--cp-text-muted)]">
-                      Override &amp; teach local cache:
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {CATEGORY_ORDER.map((cat) => {
-                        const catMeta = CATEGORY_META[cat];
-                        const active = entry.category === cat;
-                        return (
-                          <button
-                            key={cat}
-                            type="button"
-                            onClick={async () => {
-                              await onOverrideCategory(entry.id, cat);
-                              setEditingEntryId(null);
-                            }}
-                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                              active ? 'ring-1' : 'opacity-75 hover:opacity-100'
-                            }`}
-                            style={{
-                              backgroundColor: `${catMeta.hex}22`,
-                              color: catMeta.hex,
-                              borderColor: active ? catMeta.hex : 'transparent',
-                            }}
-                          >
-                            {catMeta.shortLabel}
-                          </button>
-                        );
-                      })}
+                {/* Inline Category & Context Override Switcher */}
+                {isEditing && (
+                  <div className="mt-3 space-y-2 border-t border-[var(--cp-border)] pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--cp-text-muted)]">
+                        Category (teaches local cache):
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {CATEGORY_ORDER.map((cat) => {
+                          const catMeta = CATEGORY_META[cat];
+                          const active = entry.category === cat;
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={async () => {
+                                await onOverrideCategory(entry.id, cat);
+                                setEditingEntryId(null);
+                              }}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                active ? 'ring-1' : 'opacity-75 hover:opacity-100'
+                              }`}
+                              style={{
+                                backgroundColor: `${catMeta.hex}22`,
+                                color: catMeta.hex,
+                                borderColor: active ? catMeta.hex : 'transparent',
+                              }}
+                            >
+                              {catMeta.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--cp-text-muted)]">
+                        Context tag (optional):
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onOverrideContext(entry.id, null);
+                            setEditingEntryId(null);
+                          }}
+                          className={`rounded-md px-2 py-0.5 text-[11px] transition ${
+                            !entry.contextLabel
+                              ? 'bg-[var(--cp-surface)] text-[var(--cp-text)] ring-1 ring-[var(--cp-border)]'
+                              : 'text-[var(--cp-text-muted)] hover:text-[var(--cp-text)]'
+                          }`}
+                        >
+                          None
+                        </button>
+                        {CONTEXT_LABELS.map((ctx) => {
+                          const cMeta = CONTEXT_META[ctx];
+                          const active = entry.contextLabel === ctx;
+                          return (
+                            <button
+                              key={ctx}
+                              type="button"
+                              onClick={async () => {
+                                await onOverrideContext(entry.id, ctx);
+                                setEditingEntryId(null);
+                              }}
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                                active ? 'ring-1' : 'opacity-80 hover:opacity-100'
+                              }`}
+                              style={{
+                                backgroundColor: `${cMeta.hex}20`,
+                                color: cMeta.hex,
+                                borderColor: active ? cMeta.hex : 'transparent',
+                              }}
+                            >
+                              #{cMeta.label.toLowerCase()}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}

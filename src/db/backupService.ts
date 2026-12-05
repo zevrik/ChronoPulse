@@ -6,6 +6,8 @@ import type {
   ActivityCategory,
   ChronoPulseBackupPayload,
   DailySummary,
+  HourlyMetricRecord,
+  RoutineSignatureRecord,
   TimelineEntry,
 } from '../types/chrono';
 
@@ -19,10 +21,19 @@ const VALID_CATEGORIES = new Set<ActivityCategory>([
 export async function buildBackupJson(
   db: ChronoPulseDatabase = chronoDb
 ): Promise<ChronoPulseBackupPayload> {
-  const [timelineEntries, dailySummaries, activityCache, settings] = await Promise.all([
+  const [
+    timelineEntries,
+    dailySummaries,
+    activityCache,
+    hourlyMetrics,
+    routineSignatures,
+    settings,
+  ] = await Promise.all([
     db.timelineEntries.toArray(),
     db.dailySummaries.orderBy('dateKey').toArray(),
     db.activityCache.toArray(),
+    db.hourlyMetrics.toArray(),
+    db.routineSignatures.toArray(),
     getOrInitSettings(db),
   ]);
 
@@ -35,6 +46,8 @@ export async function buildBackupJson(
     timelineEntries,
     dailySummaries,
     activityCache,
+    hourlyMetrics,
+    routineSignatures,
     settings: safeSettings,
   };
 }
@@ -54,6 +67,8 @@ export async function buildDailySummariesCsv(
     'necessaryPct',
     'funPct',
     'wastePct',
+    'longestProductiveSessionMinutes',
+    'idleMinutes',
     'calculatedAt',
   ].join(',');
 
@@ -69,6 +84,8 @@ export async function buildDailySummariesCsv(
       row.necessaryPct ?? 0,
       row.funPct,
       row.wastePct,
+      row.longestProductiveSessionMinutes ?? 0,
+      row.idleMinutes ?? Math.max(0, 1440 - row.totalLoggedMinutes),
       row.calculatedAt,
     ].join(',')
   );
@@ -122,6 +139,18 @@ function normalizeDailySummary(item: unknown): DailySummary | null {
     necessaryPct: typeof s.necessaryPct === 'number' ? s.necessaryPct : 0,
     funPct: s.funPct,
     wastePct: s.wastePct,
+    longestProductiveSessionMinutes:
+      typeof s.longestProductiveSessionMinutes === 'number'
+        ? s.longestProductiveSessionMinutes
+        : 0,
+    idleMinutes:
+      typeof s.idleMinutes === 'number'
+        ? s.idleMinutes
+        : Math.max(0, 1440 - s.totalLoggedMinutes),
+    contextMinutes:
+      s.contextMinutes && typeof s.contextMinutes === 'object'
+        ? (s.contextMinutes as DailySummary['contextMinutes'])
+        : {},
     calculatedAt: s.calculatedAt,
   };
 }
@@ -187,6 +216,13 @@ export async function restoreBackupJson(
     throw new Error('Backup contains malformed activityCache records.');
   }
 
+  const incomingHourly = Array.isArray(payload.hourlyMetrics)
+    ? (payload.hourlyMetrics as HourlyMetricRecord[])
+    : [];
+  const incomingRoutines = Array.isArray(payload.routineSignatures)
+    ? (payload.routineSignatures as RoutineSignatureRecord[])
+    : [];
+
   const existingSettings = await getOrInitSettings(db);
   const incomingSettings =
     payload.settings && typeof payload.settings === 'object'
@@ -195,14 +231,20 @@ export async function restoreBackupJson(
 
   await db.transaction(
     'rw',
-    db.timelineEntries,
-    db.dailySummaries,
-    db.activityCache,
-    db.settings,
+    [
+      db.timelineEntries,
+      db.dailySummaries,
+      db.activityCache,
+      db.hourlyMetrics,
+      db.routineSignatures,
+      db.settings,
+    ],
     async () => {
       await db.timelineEntries.clear();
       await db.dailySummaries.clear();
       await db.activityCache.clear();
+      await db.hourlyMetrics.clear();
+      await db.routineSignatures.clear();
 
       if (validEntries.length > 0) {
         await db.timelineEntries.bulkPut(validEntries);
@@ -212,6 +254,12 @@ export async function restoreBackupJson(
       }
       if (validCache.length > 0) {
         await db.activityCache.bulkPut(validCache);
+      }
+      if (incomingHourly.length > 0) {
+        await db.hourlyMetrics.bulkPut(incomingHourly);
+      }
+      if (incomingRoutines.length > 0) {
+        await db.routineSignatures.bulkPut(incomingRoutines);
       }
 
       await db.settings.put({
@@ -230,6 +278,9 @@ export async function restoreBackupJson(
           typeof incomingSettings.autoPruneHours === 'number'
             ? incomingSettings.autoPruneHours
             : existingSettings.autoPruneHours,
+        coachingGoals: Array.isArray(incomingSettings.coachingGoals)
+          ? incomingSettings.coachingGoals
+          : existingSettings.coachingGoals,
         id: 'singleton',
         updatedAt: Date.now(),
       });

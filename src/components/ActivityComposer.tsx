@@ -12,9 +12,13 @@ import { ThemeTimePicker } from './ThemeTimePicker';
 import {
   CATEGORY_META,
   CATEGORY_ORDER,
+  CONTEXT_LABELS,
+  CONTEXT_META,
   type ActivityCategory,
+  type ContextLabel,
   type TimelineEntry,
 } from '../types/chrono';
+import { inferContextLabel } from '../utils/analyticsEngine';
 import { ROLLING_WINDOW_MS, toDateKey } from '../utils/timeBoundary';
 import {
   findOverlappingEntries,
@@ -39,6 +43,7 @@ interface ActivityComposerProps {
     endTimestamp: number;
     title: string;
     manualCategory: ActivityCategory | 'AUTO';
+    contextLabel: ContextLabel | null;
   }) => Promise<void>;
 }
 
@@ -60,6 +65,7 @@ export function ActivityComposer({
   const [showNaturalInput, setShowNaturalInput] = useState(false);
   const [title, setTitle] = useState('');
   const [manualCategory, setManualCategory] = useState<ActivityCategory | 'AUTO'>('AUTO');
+  const [contextChoice, setContextChoice] = useState<ContextLabel | 'AUTO' | 'NONE'>('AUTO');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -167,16 +173,25 @@ export function ActivityComposer({
     setIsSubmitting(true);
     setErrorText(null);
     try {
+      const resolvedContext =
+        contextChoice === 'NONE'
+          ? null
+          : contextChoice === 'AUTO'
+            ? inferContextLabel(trimmedTitle)
+            : contextChoice;
+
       await onSubmitEntry({
         startTimestamp: resolvedRange.startTimestamp,
         endTimestamp: resolvedRange.endTimestamp,
         title: trimmedTitle,
         manualCategory,
+        contextLabel: resolvedContext,
       });
 
       // Advance start time to the just-logged end time for seamless sequential logging
       setTitle('');
       setManualCategory('AUTO');
+      setContextChoice('AUTO');
       setStartHHmm(endHHmm);
       setEndHHmm(format(new Date(Date.now()), 'HH:mm'));
       if (resolvedRange.crossesMidnight) {
@@ -377,6 +392,57 @@ export function ActivityComposer({
               );
             })}
           </div>
+        </div>
+
+        {/* Optional Context Tag Row */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--cp-border)]/70 pt-2">
+          <span className="text-[11px] font-medium text-[var(--cp-text-subtle)]">
+            Context (optional):
+          </span>
+          {(
+            [
+              { id: 'AUTO', label: 'Auto-tag' },
+              { id: 'NONE', label: 'None' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setContextChoice(item.id)}
+              className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                contextChoice === item.id
+                  ? 'bg-[var(--cp-surface-elevated)] text-[var(--cp-text)] ring-1 ring-[var(--cp-border)]'
+                  : 'text-[var(--cp-text-muted)] hover:text-[var(--cp-text)]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+          {CONTEXT_LABELS.map((ctx) => {
+            const meta = CONTEXT_META[ctx];
+            const active = contextChoice === ctx;
+            return (
+              <button
+                key={ctx}
+                type="button"
+                onClick={() => setContextChoice(ctx)}
+                className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                  active ? 'ring-1' : 'border border-[var(--cp-border)] text-[var(--cp-text-muted)] hover:text-[var(--cp-text)]'
+                }`}
+                style={
+                  active
+                    ? {
+                        backgroundColor: `${meta.hex}20`,
+                        color: meta.hex,
+                        borderColor: meta.hex,
+                      }
+                    : undefined
+                }
+              >
+                #{meta.label.toLowerCase()}
+              </button>
+            );
+          })}
         </div>
 
         {/* Natural Range Input Bar */}

@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ChronoPulseDatabase } from './chronoDb';
 import {
+  clearAllLocalData,
   getRolling24hEntries,
   pruneAgedTimelineEntries,
   rollupCompletedDays,
@@ -160,5 +161,40 @@ describe('ChronoPulse IndexedDB lifecycle', () => {
     expect(restored.entriesRestored).toBe(1);
     expect(restored.cacheRestored).toBe(1);
     expect((await targetDb.timelineEntries.toArray())[0]?.category).toBe('FUN');
+  });
+
+  it('permanently clears all local IndexedDB stores via clearAllLocalData', async () => {
+    const now = new Date(2026, 11, 5, 15, 0, 0, 0).getTime();
+    await upsertTimelineEntry(
+      {
+        startTimestamp: new Date(2026, 11, 4, 10, 0, 0, 0).getTime(),
+        endTimestamp: new Date(2026, 11, 4, 11, 0, 0, 0).getTime(),
+        title: 'Yesterday deep work',
+        category: 'PRODUCTIVITY',
+      },
+      now,
+      db
+    );
+    await db.settings.put({
+      id: 'singleton',
+      theme: 'light',
+      lastRollupDateKey: '2026-12-05',
+      geminiApiKeys: ['AIza-test'],
+      cloudModel: 'gemini-3.1-flash-lite',
+      trendModel: 'gemini-3.8-flash',
+      autoPruneHours: 48,
+      updatedAt: now,
+    });
+
+    await clearAllLocalData(db);
+
+    expect(await db.timelineEntries.count()).toBe(0);
+    expect(await db.dailySummaries.count()).toBe(0);
+    expect(await db.activityCache.count()).toBe(0);
+    expect(await db.hourlyMetrics.count()).toBe(0);
+    expect(await db.routineSignatures.count()).toBe(0);
+    const settings = await db.settings.get('singleton');
+    expect(settings?.geminiApiKeys).toEqual([]);
+    expect(settings?.lastRollupDateKey).toBeNull();
   });
 });

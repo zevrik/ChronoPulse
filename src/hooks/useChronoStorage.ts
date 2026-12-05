@@ -9,7 +9,15 @@ import {
   pruneAgedTimelineEntries,
   updateSettings,
 } from '../db/chronoRepository';
-import type { AppSettingsRecord, DailySummary, ThemeMode, TimelineEntry } from '../types/chrono';
+import type {
+  AppSettingsRecord,
+  CoachingGoal,
+  DailySummary,
+  HourlyMetricRecord,
+  RoutineSignatureRecord,
+  ThemeMode,
+  TimelineEntry,
+} from '../types/chrono';
 
 const LEGACY_THEME_KEY = 'chronopulse.theme';
 const LEGACY_BYOK_KEY = 'chronopulse.geminiKey';
@@ -18,7 +26,6 @@ export function useChronoStorage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [isReady, setIsReady] = useState(false);
 
-  // Minute ticker so entries aging past 24h roll off automatically
   useEffect(() => {
     const interval = window.setInterval(() => {
       setNowMs(Date.now());
@@ -26,7 +33,6 @@ export function useChronoStorage() {
     return () => window.clearInterval(interval);
   }, []);
 
-  // Initialize IndexedDB settings, migrate Phase 1 localStorage values, and run safe 48h prune
   useEffect(() => {
     let cancelled = false;
 
@@ -37,7 +43,7 @@ export function useChronoStorage() {
       if (typeof window !== 'undefined') {
         const legacyTheme = window.localStorage.getItem(LEGACY_THEME_KEY);
         if (
-          (legacyTheme === 'dark' || legacyTheme === 'light') &&
+          (legacyTheme === 'light' || legacyTheme === 'dark') &&
           current.updatedAt === 0 &&
           legacyTheme !== current.theme
         ) {
@@ -78,6 +84,16 @@ export function useChronoStorage() {
     [],
     [] as DailySummary[]
   );
+  const hourlyMetrics = useLiveQuery(
+    () => chronoDb.hourlyMetrics.toArray(),
+    [],
+    [] as HourlyMetricRecord[]
+  );
+  const routineSignatures = useLiveQuery(
+    () => chronoDb.routineSignatures.toArray(),
+    [],
+    [] as RoutineSignatureRecord[]
+  );
   const cacheCount = useLiveQuery(() => chronoDb.activityCache.count(), [], 0);
   const totalStoredEntriesCount = useLiveQuery(() => chronoDb.timelineEntries.count(), [], 0);
 
@@ -107,6 +123,10 @@ export function useChronoStorage() {
     await updateSettings({ cloudModel: trimmed }, chronoDb);
   };
 
+  const setCoachingGoals = async (coachingGoals: CoachingGoal[]) => {
+    await updateSettings({ coachingGoals }, chronoDb);
+  };
+
   const refreshNow = () => {
     setNowMs(Date.now());
   };
@@ -118,11 +138,14 @@ export function useChronoStorage() {
     settings: resolvedSettings,
     rollingEntries,
     dailySummaries,
+    hourlyMetrics,
+    routineSignatures,
     cacheCount,
     totalStoredEntriesCount,
     setTheme,
     setPrimaryApiKey,
     setApiKeys,
     setCloudModel,
+    setCoachingGoals,
   };
 }
