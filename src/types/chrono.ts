@@ -1,0 +1,64 @@
+export type ActivityCategory = 'PRODUCTIVITY' | 'FUN' | 'WASTE';
+
+export type ActiveTab = 'live' | 'archive';
+
+export type ThemeMode = 'dark' | 'light';
+
+export type AiEngineTier = 'nano-local' | 'cloud-flash-lite' | 'demo-mode';
+
+export interface CategoryMeta {
+  id: ActivityCategory;
+  label: string;
+  shortLabel: string;
+  hex: string;
+  description: string;
+}
+
+export const CATEGORY_META: Record<ActivityCategory, CategoryMeta> = {
+  PRODUCTIVITY: {
+    id: 'PRODUCTIVITY',
+    label: 'Productivity & Creativity',
+    shortLabel: 'Productivity',
+    hex: '#10B981',
+    description: 'Deep work, building, studying, creative flow',
+  },
+  FUN: {
+    id: 'FUN',
+    label: 'Fun & Leisure',
+    shortLabel: 'Fun',
+    hex: '#8B5CF6',
+    description: 'Movies, games, reading, socializing, rest',
+  },
+  WASTE: {
+    id: 'WASTE',
+    label: 'Time Waste',
+    shortLabel: 'Waste',
+    hex: '#F43F5E',
+    description: 'Mindless scrolling, distraction, drift',
+  },
+};
+
+export const UNLOGGED_HEX = '#64748B';
+
+export interface TimelineEntry {
+  id: string;
+  startTimestamp: number;
+  endTimestamp: number;
+  durationMinutes: number;
+  title: string;
+  category: ActivityCategory;
+  aiReasoning: string;
+  rolledUpDate: string | null;
+}
+
+export interface DailySummary {
+  dateKey: string;
+  totalLoggedMinutes: number;
+  productivityMinutes: number;
+  funMinutes: number;
+  wasteMinutes: number;
+  productivityPct: number;
+  funPct: number;
+  wastePct: number;
+  calculatedAt: number;
+}
