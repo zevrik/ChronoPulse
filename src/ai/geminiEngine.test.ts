@@ -4,6 +4,7 @@ import { ChronoPulseDatabase } from '../db/chronoDb';
 import {
   classifyActivityWithHybridAi,
   classifyEntriesBatchWithHybridAi,
+  generateRoutineProductivityCoach,
 } from './geminiEngine';
 
 const mockGenerateContent = vi.fn();
@@ -122,5 +123,55 @@ describe('geminiEngine hybrid routing & low-latency prompting', () => {
 
     expect(result.engine).toBe('rule');
     expect(result.category).toBe('WASTE');
+  });
+
+  it('analyzes user routine with cloud Gemini coach to pinpoint time to reduce', async () => {
+    mockGenerateContent.mockResolvedValueOnce({
+      text: JSON.stringify({
+        summary: 'Cutting late-afternoon reels unlocks 50m for creative building.',
+        reclaimableMinutes: 50,
+        reduceTargets: [
+          {
+            target: 'Scrolled reels (15:30–16:30)',
+            cutMinutes: 50,
+            action: 'Swap into a 50m creative prototyping block.',
+          },
+        ],
+        protectNote: 'Sleep and morning hygiene remain fully protected.',
+      }),
+    });
+
+    const now = new Date(2026, 11, 5, 17, 0, 0, 0).getTime();
+    const advice = await generateRoutineProductivityCoach(
+      [
+        {
+          id: 'w1',
+          startTimestamp: now - 90 * 60_000,
+          endTimestamp: now - 30 * 60_000,
+          durationMinutes: 60,
+          title: 'Scrolled reels',
+          category: 'WASTE',
+          aiReasoning: 'test',
+          rolledUpDate: null,
+        },
+        {
+          id: 'p1',
+          startTimestamp: now - 210 * 60_000,
+          endTimestamp: now - 90 * 60_000,
+          durationMinutes: 120,
+          title: 'Coding app',
+          category: 'PRODUCTIVITY',
+          aiReasoning: 'test',
+          rolledUpDate: null,
+        },
+      ],
+      [],
+      now,
+      { apiKeys: ['key-1'], model: 'gemini-3.1-flash-lite', skipNano: true }
+    );
+
+    expect(advice.reclaimableMinutes).toBe(50);
+    expect(advice.reduceTargets[0]?.cutMinutes).toBe(50);
+    expect(advice.projectedProductivityPct).toBeGreaterThan(advice.currentProductivityPct);
   });
 });

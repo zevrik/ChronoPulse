@@ -16,6 +16,7 @@ import {
   CATEGORY_ORDER,
   UNLOGGED_HEX,
   type ActivityCategory,
+  type DailySummary,
   type TimelineEntry,
 } from '../types/chrono';
 import { classifyByLocalHeuristics } from '../utils/quickClassifier';
@@ -25,6 +26,7 @@ import { RollingTimeline } from './RollingTimeline';
 
 interface LivePulseViewProps {
   entries: TimelineEntry[];
+  summaries: DailySummary[];
   nowMs: number;
   apiKeys: string[];
   cloudModel: string;
@@ -33,6 +35,7 @@ interface LivePulseViewProps {
 
 export function LivePulseView({
   entries,
+  summaries,
   nowMs,
   apiKeys,
   cloudModel,
@@ -227,7 +230,13 @@ export function LivePulseView({
           />
         </div>
 
-        <Live24hAnalyticsPanel entries={entries} nowMs={nowMs} />
+        <Live24hAnalyticsPanel
+          entries={entries}
+          summaries={summaries}
+          nowMs={nowMs}
+          apiKeys={apiKeys}
+          cloudModel={cloudModel}
+        />
       </div>
     </motion.div>
   );

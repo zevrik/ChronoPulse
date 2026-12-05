@@ -2,8 +2,14 @@ import { GoogleGenAI, Type } from '@google/genai';
 import type { ChronoPulseDatabase } from '../db/chronoDb';
 import { chronoDb } from '../db/chronoDb';
 import { lookupActivityCache, saveActivityCache } from '../db/chronoRepository';
-import type { ActivityCategory, DailySummary } from '../types/chrono';
+import type { ActivityCategory, DailySummary, TimelineEntry } from '../types/chrono';
 import { classifyByLocalHeuristics } from '../utils/quickClassifier';
+import {
+  buildLocalRoutineCoaching,
+  buildRoutineSnapshot,
+  projectProductivityPct,
+  type RoutineCoachingAdvice,
+} from '../utils/routineAnalyzer';
 
 interface LanguageModelSession {
   prompt: (input: string) => Promise<string>;
@@ -519,4 +525,191 @@ export async function generateWeeklyBalanceInsight(
         : 'Healthy daily rhythm—protect your sleep/necessities baseline while sustaining deep work.',
     sourceLabel: 'Local Statistical Insight',
   };
+}
+
+/**
+ * Analyzes the user's rolling 24h routine (specific tasks, time-of-day windows, unlogged gaps)
+ * plus past-day numeric baseline to pinpoint WHICH activities/time blocks to reduce
+ * in order to increase Productivity & Creativity—while protecting Daily Necessities.
+ */
+export async function generateRoutineProductivityCoach(
+  entries: TimelineEntry[],
+  summaries: DailySummary[],
+  nowMs: number = Date.now(),
+  options: {
+    apiKeys?: string[];
+    model?: string;
+    skipNano?: boolean;
+  } = {}
+): Promise<RoutineCoachingAdvice> {
+  const snapshot = buildRoutineSnapshot(entries, summaries, nowMs);
+  const localBaseline = buildLocalRoutineCoaching(snapshot);
+
+  if (snapshot.entryCount === 0 && !snapshot.weeklyAvg) {
+    return localBaseline;
+  }
+
+  const compactDigest = {
+    mins24h: {
+      P: snapshot.productivityMinutes,
+      N: snapshot.necessaryMinutes,
+      F: snapshot.funMinutes,
+      W: snapshot.wasteMinutes,
+      unlogged: snapshot.unloggedMinutes,
+    },
+    peakP: snapshot.peakProductivityPeriod,
+    waste: snapshot.topWasteBlocks,
+    fun: snapshot.topFunBlocks,
+    gap: snapshot.largestDaytimeGap,
+    avg7d: snapshot.weeklyAvg,
+  };
+
+  const coachPrompt = `Analyze this user's daily routine digest and tell them specifically which time/activities to reduce to increase Productivity & Creativity (never cut Daily Necessities like sleep/hygiene unless extreme). Digest:\n${JSON.stringify(
+    compactDigest
+  )}`;
+
+  // 1) Try Chrome Built-in AI (Gemini Nano) if available
+  if (!options.skipNano && typeof window !== 'undefined') {
+    const lm = (window as unknown as { LanguageModel?: LanguageModelGlobal }).LanguageModel;
+    if (lm?.availability && lm?.create) {
+      try {
+        const status = await lm.availability();
+        if (status === 'available') {
+          const session = await lm.create({
+            systemPrompt:
+              'Productivity coach. Output JSON: {"summary":"1 sentence","reclaimableMinutes":number,"reduceTargets":[{"target":"activity & time","cutMinutes":number,"action":"swap action"}],"protectNote":"short note"}',
+          });
+          try {
+            const raw = await session.prompt(coachPrompt);
+            const parsed = extractJsonObject(raw);
+            if (typeof parsed?.summary === 'string' && Array.isArray(parsed?.reduceTargets)) {
+              const reclaimable =
+                typeof parsed.reclaimableMinutes === 'number'
+                  ? Math.max(0, Math.round(parsed.reclaimableMinutes))
+                  : localBaseline.reclaimableMinutes;
+              const targets = parsed.reduceTargets
+                .filter(
+                  (t): t is { target: string; cutMinutes: number; action: string } =>
+                    Boolean(t) &&
+                    typeof t === 'object' &&
+                    typeof (t as Record<string, unknown>).target === 'string' &&
+                    typeof (t as Record<string, unknown>).cutMinutes === 'number' &&
+                    typeof (t as Record<string, unknown>).action === 'string'
+                )
+                .slice(0, 3);
+
+              if (targets.length > 0) {
+                return {
+                  summary: parsed.summary,
+                  reclaimableMinutes: reclaimable,
+                  currentProductivityPct: snapshot.currentProductivityPct,
+                  projectedProductivityPct: projectProductivityPct(snapshot, reclaimable),
+                  reduceTargets: targets,
+                  protectNote:
+                    typeof parsed.protectNote === 'string' && parsed.protectNote.trim()
+                      ? parsed.protectNote.trim()
+                      : localBaseline.protectNote,
+                  sourceLabel: 'Gemini Nano Local',
+                };
+              }
+            }
+          } finally {
+            session.destroy?.();
+          }
+        }
+      } catch {
+        // Fall through to Cloud BYOK or Local Routine Analyzer
+      }
+    }
+  }
+
+  // 2) Try Cloud Gemini (compact low-latency config with key rotation)
+  const keys = (options.apiKeys ?? []).map((k) => k.trim()).filter(Boolean);
+  const modelCandidates = Array.from(
+    new Set([
+      options.model?.trim() || 'gemini-3.1-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-2.5-flash-lite',
+    ])
+  );
+
+  for (const apiKey of keys) {
+    const ai = new GoogleGenAI({ apiKey });
+    for (const model of modelCandidates) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: coachPrompt,
+          config: {
+            temperature: 0.2,
+            maxOutputTokens: 240,
+            thinkingConfig: { thinkingBudget: 0 },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                summary: { type: Type.STRING },
+                reclaimableMinutes: { type: Type.NUMBER },
+                reduceTargets: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      target: { type: Type.STRING },
+                      cutMinutes: { type: Type.NUMBER },
+                      action: { type: Type.STRING },
+                    },
+                    required: ['target', 'cutMinutes', 'action'],
+                  },
+                },
+                protectNote: { type: Type.STRING },
+              },
+              required: ['summary', 'reclaimableMinutes', 'reduceTargets', 'protectNote'],
+            },
+          },
+        });
+
+        const parsed = extractJsonObject(response.text ?? '');
+        if (typeof parsed?.summary === 'string' && Array.isArray(parsed?.reduceTargets)) {
+          const reclaimable =
+            typeof parsed.reclaimableMinutes === 'number'
+              ? Math.max(0, Math.round(parsed.reclaimableMinutes))
+              : localBaseline.reclaimableMinutes;
+          const targets = parsed.reduceTargets
+            .filter(
+              (t): t is { target: string; cutMinutes: number; action: string } =>
+                Boolean(t) &&
+                typeof t === 'object' &&
+                typeof (t as Record<string, unknown>).target === 'string' &&
+                typeof (t as Record<string, unknown>).cutMinutes === 'number' &&
+                typeof (t as Record<string, unknown>).action === 'string'
+            )
+            .slice(0, 3);
+
+          return {
+            summary: parsed.summary,
+            reclaimableMinutes: reclaimable,
+            currentProductivityPct: snapshot.currentProductivityPct,
+            projectedProductivityPct: projectProductivityPct(snapshot, reclaimable),
+            reduceTargets: targets.length > 0 ? targets : localBaseline.reduceTargets,
+            protectNote:
+              typeof parsed.protectNote === 'string' && parsed.protectNote.trim()
+                ? parsed.protectNote.trim()
+                : localBaseline.protectNote,
+            sourceLabel: model,
+          };
+        }
+      } catch (error) {
+        if (isQuotaOrRateLimitError(error)) {
+          break;
+        }
+        if (isModelUnavailableError(error)) {
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  return localBaseline;
 }

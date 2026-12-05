@@ -7,6 +7,7 @@ import {
   CATEGORY_ORDER,
   UNLOGGED_HEX,
   type ActivityCategory,
+  type DailySummary,
   type TimelineEntry,
 } from '../types/chrono';
 import {
@@ -15,6 +16,7 @@ import {
   computeLive24hTotals,
 } from '../utils/timeBoundary';
 import { AnimatedNumber } from './AnimatedNumber';
+import { RoutineCoachCard } from './RoutineCoachCard';
 
 type RingScope = 'logged' | 'full24h';
 type BucketKey = ActivityCategory | 'UNLOGGED';
@@ -23,7 +25,10 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 46; // 289.0265
 
 interface Live24hAnalyticsPanelProps {
   entries: TimelineEntry[];
+  summaries: DailySummary[];
   nowMs: number;
+  apiKeys: string[];
+  cloudModel: string;
 }
 
 function formatDurationShort(minutes: number): string {
@@ -34,7 +39,13 @@ function formatDurationShort(minutes: number): string {
   return `${hrs}h ${mins}m`;
 }
 
-export function Live24hAnalyticsPanel({ entries, nowMs }: Live24hAnalyticsPanelProps) {
+export function Live24hAnalyticsPanel({
+  entries,
+  summaries,
+  nowMs,
+  apiKeys,
+  cloudModel,
+}: Live24hAnalyticsPanelProps) {
   const [scope, setScope] = useState<RingScope>('logged');
   const [hoveredBucket, setHoveredBucket] = useState<BucketKey | null>(null);
 
@@ -120,7 +131,7 @@ export function Live24hAnalyticsPanel({ entries, nowMs }: Live24hAnalyticsPanelP
 
   return (
     <aside className="space-y-5 lg:col-span-5 xl:col-span-4">
-      <section className="sticky top-24 space-y-5 rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-5">
+      <section className="space-y-5 rounded-2xl border border-[var(--cp-border)] bg-[var(--cp-surface)] p-5">
         {/* Header + Logged vs Full 24h Window Toggle */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
@@ -298,6 +309,14 @@ export function Live24hAnalyticsPanel({ entries, nowMs }: Live24hAnalyticsPanelP
           ))}
         </div>
       </section>
+
+      <RoutineCoachCard
+        entries={entries}
+        summaries={summaries}
+        nowMs={nowMs}
+        apiKeys={apiKeys}
+        cloudModel={cloudModel}
+      />
     </aside>
   );
 }

@@ -139,6 +139,7 @@ export function App() {
               <LivePulseView
                 key="live"
                 entries={rollingEntries}
+                summaries={dailySummaries}
                 nowMs={nowMs}
                 apiKeys={settings.geminiApiKeys}
                 cloudModel={settings.cloudModel}
